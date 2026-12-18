@@ -50,7 +50,7 @@ Secrets are encrypted with dotenvx in `.env`. They are decrypted at build time v
 - `bin/nepenthes_cdk.ts` - CDK app entry point (includes cdk-nag)
 - `lib/constants.ts` - Single source of truth: secrets, metric names, thresholds, device names
 - `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule, EventBridge, SNS topics, IAM policies
-- `lib/lambda-functions.ts` - All 5 Lambda function definitions (Python 3.14, ARM64)
+- `lib/lambda-functions.ts` - All 5 Lambda function definitions (Python 3.15, ARM64)
 - `lib/nepenthes-alarms.ts` - 13 CloudWatch alarms across 4 categories
 - `lib/nepenthes-dashboard.ts` - CloudWatch Dashboard (NHome-Nepenthes)
 - `lambda/` - Python Lambda source code and tests
@@ -155,7 +155,7 @@ Triggers on push to `main` only. GitHub Actions logs require admin repo access t
 ## Coding Conventions
 
 - CDK infrastructure in TypeScript (strict mode)
-- Lambda functions in Python (3.14 runtime, ARM64 architecture)
+- Lambda functions in Python (3.15 runtime, ARM64 architecture)
 - All Lambdas share a single code asset from the `lambda/` directory
 - Use `logging` module (not `print()`) in Lambda code
 - Dependencies bundled at deploy time (no Lambda layers)
