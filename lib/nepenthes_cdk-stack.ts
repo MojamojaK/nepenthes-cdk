@@ -35,12 +35,14 @@ export class NepenthesCDKStack extends cdk.Stack {
             metricNamespace: METRIC_NAMESPACE,
             metricName: METRIC_NAME_HEARTBEAT,
             metricUnit: "None",
-            metricValue: "${heartbeat}",
+            // Templates read the original message, never the SELECT's AS names, so the conversion has to happen here.
+            // A message without should_heartbeat gives no value, which the alarms count as bad.
+            metricValue: "${CASE should_heartbeat WHEN true THEN 1 ELSE 0 END}",
             roleArn: heartbeatRuleRole.roleArn,
           }
         }],
         ruleDisabled: false,
-        sql: "SELECT CASE should_heartbeat WHEN true THEN 1 ELSE 0 END AS heartbeat FROM 'log/nepenthes/nhome'",
+        sql: "SELECT should_heartbeat FROM 'log/nepenthes/nhome'",
         awsIotSqlVersion: "2016-03-23",
       }
     });

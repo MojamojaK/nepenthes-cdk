@@ -75,7 +75,7 @@ npm run build
 
 ## Test
 
-Both CDK and Python tests enforce 80% code coverage thresholds.
+Both CDK and Python tests enforce 100% code coverage thresholds.
 
 ```sh
 # CDK (TypeScript) tests with coverage

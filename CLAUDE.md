@@ -29,10 +29,10 @@ npm ci
 # Build TypeScript
 npm run build
 
-# Run CDK tests (Jest, 80% coverage threshold)
+# Run CDK tests (Jest, 100% coverage threshold)
 npm run test
 
-# Run Python Lambda tests (pytest, 80% coverage threshold)
+# Run Python Lambda tests (pytest, 100% coverage threshold)
 cd lambda && uv sync && uv run pytest tests/ -v
 
 # CDK operations
@@ -125,7 +125,7 @@ The Pushover Lambda expects an SNS-wrapped CloudWatch alarm event. Example test 
 ## CI/CD
 
 GitHub Actions workflow (`.github/workflows/deploy.yml`):
-1. **Test job**: Build + Jest CDK tests + pytest Lambda tests (both require 80% coverage)
+1. **Test job**: Build + Jest CDK tests + pytest Lambda tests (both require 100% coverage)
 2. **Deploy job**: AWS OIDC auth, `cdk diff`, `cdk deploy`
 
 Triggers on push to `main` only. GitHub Actions logs require admin repo access to download via API.
