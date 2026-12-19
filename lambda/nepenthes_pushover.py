@@ -7,11 +7,10 @@ import requests
 
 from alarm_formatter import format_alarm
 from quiet_hours import JST, is_quiet, last_quiet_window, now_jst
+from secrets_store import get_secret
 
 logger = logging.getLogger(__name__)
 
-PUSHOVER_API_KEY = os.environ["PUSHOVER_API_KEY"]
-PAGEE_USER_KEY = os.environ["PAGEE_USER_KEY"]
 API_URL = "https://api.pushover.net/1/messages.json"
 
 
@@ -71,8 +70,8 @@ def _send(title, message, urgency):
         'content-type': 'application/x-www-form-urlencoded',
     }
     data = {
-        "token": PUSHOVER_API_KEY,
-        "user": PAGEE_USER_KEY,
+        "token": get_secret("PUSHOVER_API_KEY_PARAM"),
+        "user": get_secret("PAGEE_USER_KEY_PARAM"),
         "title": title,
         "message": message,
         **urgency,

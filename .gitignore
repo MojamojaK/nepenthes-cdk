@@ -17,3 +17,7 @@ __pycache__
 # Coverage
 coverage/
 .coverage
+
+# Secrets are in SSM Parameter Store, never in files here
+.env
+.env.*

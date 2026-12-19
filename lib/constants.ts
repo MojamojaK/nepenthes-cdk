@@ -1,17 +1,11 @@
-function requireEnv(name: string): string {
-    const value = process.env[name];
-    if (!value) {
-        throw new Error(`Missing required environment variable: ${name}`);
-    }
-    return value;
-}
-
-// Secrets (loaded from .env locally, from environment variables in CI)
-export const PUSHOVER_API_KEY = requireEnv("PUSHOVER_API_KEY");
-export const PAGEE_USER_KEY = requireEnv("PAGEE_USER_KEY");
-export const EMAIL_ADDRESS = requireEnv("EMAIL_ADDRESS");
-export const SB_TOKEN = requireEnv("SB_TOKEN");
-export const SB_SECRET_KEY = requireEnv("SB_SECRET_KEY");
+// Secrets live in SSM Parameter Store (us-west-2), created by hand in the console: never in this repo, the
+// CloudFormation template or a function's configuration. The Lambdas get only these names and read the values
+// when they run (lambda/secrets_store.py). The alarm email is a plain String parameter, resolved at deploy.
+export const PARAM_SB_TOKEN = "/nepenthes/switchbot/token";            // SecureString
+export const PARAM_SB_SECRET_KEY = "/nepenthes/switchbot/secret";      // SecureString
+export const PARAM_PUSHOVER_API_KEY = "/nepenthes/pushover/app-token"; // SecureString
+export const PARAM_PAGEE_USER_KEY = "/nepenthes/pushover/user-key";    // SecureString
+export const PARAM_ALARM_EMAIL = "/nepenthes/alarm-email";             // String
 
 // Metric constants (not secrets)
 export const METRIC_NAMESPACE = "NHomeZero";

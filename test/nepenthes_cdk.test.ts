@@ -15,16 +15,24 @@ beforeAll(() => {
     template = Template.fromStack(stack);
 });
 
-describe('Constants', () => {
-    test('requireEnv throws when environment variable is missing', () => {
-        const original = process.env.PUSHOVER_API_KEY;
-        delete process.env.PUSHOVER_API_KEY;
-        expect(() => {
-            jest.isolateModules(() => {
-                require('../lib/constants');
-            });
-        }).toThrow('Missing required environment variable: PUSHOVER_API_KEY');
-        process.env.PUSHOVER_API_KEY = original;
+describe('Secrets', () => {
+    test('the template holds only the SSM parameter names, never a value', () => {
+        const json = JSON.stringify(template.toJSON());
+        for (const name of ['PUSHOVER_API_KEY', 'PAGEE_USER_KEY', 'SB_TOKEN', 'SB_SECRET_KEY', 'EMAIL_ADDRESS']) {
+            expect(json).not.toContain(`"${name}"`);
+        }
+        expect(json).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+    });
+
+    test('each function may read only its own parameters', () => {
+        const readers = Object.values(template.findResources('AWS::IAM::Policy'))
+            .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+            .filter((statement) => statement.Action === 'ssm:GetParameter');
+        const resources = readers.map((statement) => JSON.stringify(statement.Resource));
+        expect(resources).toHaveLength(2);
+        expect(resources.find((r) => r.includes('pushover'))).toMatch(/parameter\/nepenthes\/pushover\/app-token.*parameter\/nepenthes\/pushover\/user-key/);
+        expect(resources.find((r) => r.includes('switchbot'))).toMatch(/parameter\/nepenthes\/switchbot\/token.*parameter\/nepenthes\/switchbot\/secret/);
+        expect(resources.join()).not.toContain('*');
     });
 });
 
@@ -42,16 +50,22 @@ describe('Lambda Functions', () => {
             Handler: 'nepenthes_pushover.lambda_handler',
             Environment: {
                 Variables: {
-                    PUSHOVER_API_KEY: 'test-pushover-key',
-                    PAGEE_USER_KEY: 'test-pagee-key',
+                    PUSHOVER_API_KEY_PARAM: '/nepenthes/pushover/app-token',
+                    PAGEE_USER_KEY_PARAM: '/nepenthes/pushover/user-key',
                 },
             },
         });
     });
 
-    test('pi plug on function has correct handler', () => {
+    test('pi plug on function has correct handler and parameter names', () => {
         template.hasResourceProperties('AWS::Lambda::Function', {
             Handler: 'nepenthes_pi_plug_on.lambda_handler',
+            Environment: {
+                Variables: {
+                    SB_TOKEN_PARAM: '/nepenthes/switchbot/token',
+                    SB_SECRET_KEY_PARAM: '/nepenthes/switchbot/secret',
+                },
+            },
         });
     });
 
@@ -175,8 +189,11 @@ describe('SNS Topics', () => {
     test('has email subscription on formatted alarm topic', () => {
         template.hasResourceProperties('AWS::SNS::Subscription', {
             Protocol: 'email',
-            Endpoint: 'test@example.com',
+            Endpoint: { Ref: Match.stringLikeRegexp('SsmParameterValuenepenthesalarmemail') },
         });
+        const parameters = template.toJSON().Parameters;
+        const emailParameter = Object.values(parameters).find((p: any) => p.Default === '/nepenthes/alarm-email') as any;
+        expect(emailParameter.Type).toBe('AWS::SSM::Parameter::Value<String>');
     });
 
     test('every topic used as an alarm action allows CloudWatch to publish', () => {

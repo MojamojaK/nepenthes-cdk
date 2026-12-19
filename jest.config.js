@@ -6,7 +6,6 @@ module.exports = {
   transform: {
     '^.+\\.tsx?$': 'ts-jest'
   },
-  setupFiles: ['<rootDir>/test/setup.ts'],
   collectCoverageFrom: [
     'lib/**/*.ts',
     '!lib/**/*.d.ts',

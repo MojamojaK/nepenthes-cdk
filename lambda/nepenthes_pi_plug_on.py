@@ -1,16 +1,13 @@
-import os
 import requests
 
+from secrets_store import get_secret
 from switchbot import build_headers, call_with_retry, DEVICE_SEND_CMD_ENDPOINT_FORMAT
-
-SB_TOKEN = os.environ["SB_TOKEN"]
-SB_SECRET_KEY = os.environ["SB_SECRET_KEY"]
 
 PI_DEVICE_NAME = "N. Pi"
 
 def _turn_plug_on(device_id):
     device_status_endpoint = DEVICE_SEND_CMD_ENDPOINT_FORMAT.format(device_id)
-    headers=build_headers(SB_TOKEN, SB_SECRET_KEY)
+    headers=build_headers(*_keys())
     response = requests.post(device_status_endpoint, headers=headers, timeout=10, json={
         "command": "turnOn",
         "parameter": "default",
@@ -20,5 +17,8 @@ def _turn_plug_on(device_id):
         raise RuntimeError("Unable to status of device id: {}, response: {}".format(device_id, response))
     return response.get("body", {})
 
+def _keys():
+    return get_secret("SB_TOKEN_PARAM"), get_secret("SB_SECRET_KEY_PARAM")
+
 def lambda_handler(event, context):
-    return call_with_retry(SB_TOKEN, SB_SECRET_KEY, PI_DEVICE_NAME, _turn_plug_on)
+    return call_with_retry(*_keys(), PI_DEVICE_NAME, _turn_plug_on)

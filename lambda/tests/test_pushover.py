@@ -5,9 +5,6 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-os.environ["PUSHOVER_API_KEY"] = "test-api-key"
-os.environ["PAGEE_USER_KEY"] = "test-user-key"
-
 from nepenthes_pushover import lambda_handler
 from quiet_hours import JST
 
@@ -41,8 +38,8 @@ class TestLambdaHandler:
         call_args = mock_post.call_args
         assert call_args.args[0] == "https://api.pushover.net/1/messages.json"
         data = call_args.kwargs["data"]
-        assert data["token"] == "test-api-key"
-        assert data["user"] == "test-user-key"
+        assert data["token"] == "value of /test/pushover/app-token"
+        assert data["user"] == "value of /test/pushover/user-key"
         assert data["priority"] == 2
         assert data["retry"] == 120
         assert data["expire"] == 900

@@ -40,12 +40,12 @@ npx cdk diff
 npx cdk deploy --all --require-approval never
 ```
 
-Secrets are encrypted with dotenvx in `.env`. They are decrypted at build time via `dotenvx run` (configured in `cdk.json`). Locally you need `.env.keys`; in CI the `DOTENV_PRIVATE_KEY` environment variable is used.
+Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by hand; their names are in `lib/constants.ts`. Never put a secret or the alarm email in this public repo, a Lambda environment variable or the template: the Lambdas get the parameter names and read the values at run time (`lambda/secrets_store.py`, 10-minute cache), and the email is resolved by CloudFormation at deploy. The `.env` this repo once committed (dotenvx-encrypted, 2026-02 to 2026-12) is gone, but its history stays public, so no key that was ever in it may be reused.
 
 ## Project Structure
 
 - `bin/nepenthes_cdk.ts` - CDK app entry point (includes cdk-nag)
-- `lib/constants.ts` - Secrets and the heartbeat metric's name
+- `lib/constants.ts` - The secrets' SSM parameter names and the heartbeat metric's name
 - `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics
 - `lib/lambda-functions.ts` - The 3 Lambda functions (Python 3.15, ARM64)
 - `lib/nepenthes-alarms.ts` - The 2 heartbeat alarms
