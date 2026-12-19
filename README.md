@@ -7,7 +7,7 @@ Readings, charts, settings and every other alert are in `nepenthes-server`, on t
 ## Architecture
 
 1. The Pi ([sb-nepenthes-environment](https://github.com/MojamojaK/sb-nepenthes-environment)) publishes to the MQTT topic `log/nepenthes/nhome` every 2 minutes. `should_heartbeat` is true when every plug and at least one meter answer it.
-2. An IoT topic rule writes that as the CloudWatch metric `NHomeZero` / `Heartbeat` (1 or 0). No Lambda is involved.
+2. When it is true, an IoT topic rule writes 1 to the CloudWatch metric `NHomeZero` / `Heartbeat`. Otherwise it writes nothing. No Lambda is involved.
 3. Two alarms look at it in 15-minute periods, where a period without a good heartbeat, or without any, is bad:
    - **1 bad period:** `nepenthes_pi_plug_on` turns the plug "N. Pi" on through the SwitchBot API. Nobody is told.
    - **3 bad periods:** `nepenthes_pushover` pages the owner and `nepenthes_alarm_email_formatter` sends an email. Recovery is emailed too.
