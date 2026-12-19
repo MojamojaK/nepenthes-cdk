@@ -132,6 +132,30 @@ describe('SNS Topics', () => {
         });
     });
 
+    test('every topic used as an alarm action allows CloudWatch to publish', () => {
+        const actionTopics = new Set<string>();
+        for (const alarm of Object.values(template.findResources('AWS::CloudWatch::Alarm'))) {
+            const { AlarmActions = [], OKActions = [] } = alarm.Properties;
+            for (const action of [...AlarmActions, ...OKActions]) {
+                actionTopics.add(action.Ref);
+            }
+        }
+        expect(actionTopics.size).toBe(3);
+
+        const policies = Object.values(template.findResources('AWS::SNS::TopicPolicy'));
+        for (const topic of actionTopics) {
+            const statements = policies
+                .filter((policy) => policy.Properties.Topics.some((t: { Ref: string }) => t.Ref === topic))
+                .flatMap((policy) => policy.Properties.PolicyDocument.Statement);
+            expect(statements).toContainEqual(expect.objectContaining({
+                Effect: 'Allow',
+                Action: 'sns:Publish',
+                Principal: { Service: 'cloudwatch.amazonaws.com' },
+                Resource: { Ref: topic },
+            }));
+        }
+    });
+
     test('has Lambda subscriptions', () => {
         template.hasResourceProperties('AWS::SNS::Subscription', {
             Protocol: 'lambda',
