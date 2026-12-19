@@ -1,3 +1,7 @@
+import * as childProcess from 'child_process';
+import { mkdtempSync, readdirSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import * as path from 'path';
 import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { AwsSolutionsChecks } from 'cdk-nag';
@@ -74,6 +78,40 @@ describe('Lambda Functions', () => {
     });
 });
 
+describe('Lambda bundling without Docker', () => {
+    let tryBundle: (outputDir: string) => boolean;
+    let outputDir: string;
+
+    beforeEach(() => {
+        const fromAsset = jest.spyOn(cdk.aws_lambda.Code, 'fromAsset');
+        new NepenthesCDKStack(new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } }), 'BundlingStack');
+        const { local } = fromAsset.mock.calls[0][1]!.bundling!;
+        tryBundle = (dir) => local!.tryBundle(dir, {} as cdk.BundlingOptions);
+        outputDir = mkdtempSync(path.join(tmpdir(), 'nepenthes-bundle-'));
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+        rmSync(outputDir, { recursive: true });
+    });
+
+    test('uses pip3 when pip is missing', () => {
+        const execSync = jest.spyOn(childProcess, 'execSync').mockImplementation((command) => {
+            if (command.startsWith('pip ')) throw new Error('pip: command not found');
+            return Buffer.from('');
+        });
+        expect(tryBundle(outputDir)).toBe(true);
+        expect(execSync.mock.calls.map(([command]) => command.split(' ')[0])).toEqual(['pip', 'pip3']);
+        expect(readdirSync(outputDir)).toContain('nepenthes_pi_plug_on.py');
+    });
+
+    test('leaves it to Docker when neither works', () => {
+        jest.spyOn(childProcess, 'execSync').mockImplementation(() => { throw new Error('command not found'); });
+        expect(tryBundle(outputDir)).toBe(false);
+        expect(readdirSync(outputDir)).toEqual([]);
+    });
+});
+
 describe('Log Groups', () => {
     test('creates 3 log groups with 60-day retention', () => {
         template.resourceCountIs('AWS::Logs::LogGroup', 3);
@@ -89,18 +127,27 @@ describe('IoT Rule', () => {
         template.resourceCountIs('AWS::IoT::TopicRule', 1);
         template.hasResourceProperties('AWS::IoT::TopicRule', {
             TopicRulePayload: {
-                Sql: "SELECT CASE should_heartbeat WHEN true THEN 1 ELSE 0 END AS heartbeat FROM 'log/nepenthes/nhome'",
+                Sql: "SELECT should_heartbeat FROM 'log/nepenthes/nhome'",
                 RuleDisabled: false,
                 Actions: [{
                     CloudwatchMetric: {
                         MetricNamespace: 'NHomeZero',
                         MetricName: 'Heartbeat',
                         MetricUnit: 'None',
-                        MetricValue: '${heartbeat}',
+                        MetricValue: '${CASE should_heartbeat WHEN true THEN 1 ELSE 0 END}',
                     },
                 }],
             },
         });
+    });
+
+    test('the action does not use a name made by the SELECT, which IoT templates cannot see', () => {
+        const [rule] = Object.values(template.findResources('AWS::IoT::TopicRule'));
+        const { Sql, Actions } = rule.Properties.TopicRulePayload;
+        const aliases = [...Sql.matchAll(/\bAS\s+(\w+)/gi)].map((match) => match[1]);
+        for (const alias of aliases) {
+            expect(Actions[0].CloudwatchMetric.MetricValue).not.toMatch(new RegExp(`\\b${alias}\\b`));
+        }
     });
 
     test('nothing polls: the only schedule is the end of the quiet time', () => {
