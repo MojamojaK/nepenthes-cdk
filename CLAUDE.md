@@ -62,7 +62,7 @@ Secrets are encrypted with dotenvx in `.env`. They are decrypted at build time v
 | Function | Trigger | Purpose |
 |---|---|---|
 | `nepenthes_log_puller` | IoT Rule (`log/nepenthes/nhome`) | Parses IoT messages, publishes metrics (Heartbeat, Valid, Temperature, Humidity, Battery, Switch, Power) |
-| `nepenthes_pushover` | SNS (NAlarmTopic) | Sends critical Pushover notifications (priority 2, skips OK state) |
+| `nepenthes_pushover` | SNS (NAlarmTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
 | `nepenthes_online_plug_status` | EventBridge (every 5 min) | Queries SwitchBot API for plug status, publishes Switch/Power/Valid metrics |
 | `nepenthes_pi_plug_on` | SNS (NPiInvalidLowSevTopic) | Auto-recovers N.Pi by sending SwitchBot turnOn command |
@@ -134,7 +134,7 @@ The Pushover Lambda expects an SNS-wrapped CloudWatch alarm event. Example test 
 }
 ```
 
-**Warning**: The Pushover Lambda sends priority 2 (critical) notifications that repeat every 2 minutes until acknowledged. Only invoke for genuine testing.
+**Warning**: The Pushover Lambda sends priority 2 (critical) notifications that repeat every 2 minutes until acknowledged (silent ones from 23:00 to 10:00 JST). Only invoke for genuine testing.
 
 ## Key Constants (lib/constants.ts)
 

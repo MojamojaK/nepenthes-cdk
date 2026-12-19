@@ -1,5 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { Match, Template } from 'aws-cdk-lib/assertions';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { NepenthesCDKStack } from '../lib/nepenthes_cdk-stack';
 
@@ -116,6 +116,26 @@ describe('EventBridge', () => {
     test('creates schedule rule with 5-minute cron', () => {
         template.hasResourceProperties('AWS::Events::Rule', {
             ScheduleExpression: 'cron(*/5 * * * ? *)',
+        });
+    });
+});
+
+describe('Quiet time', () => {
+    test('pushover knows the hours and may look up alarms', () => {
+        template.hasResourceProperties('AWS::Lambda::Function', {
+            Handler: 'nepenthes_pushover.lambda_handler',
+            Timeout: 20,
+            Environment: { Variables: { QUIET_START_HOUR: '23', QUIET_END_HOUR: '10', ALARM_TOPIC_ARN: Match.anyValue() } },
+        });
+        template.hasResourceProperties('AWS::IAM::Policy', {
+            PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({ Action: 'cloudwatch:DescribeAlarms' })]) },
+        });
+    });
+
+    test('checks for alarms still on at 10:00 in Japan (01:00 UTC)', () => {
+        template.hasResourceProperties('AWS::Events::Rule', {
+            ScheduleExpression: 'cron(0 1 * * ? *)',
+            Targets: [Match.objectLike({ Input: '{"quiet_time_ended":true}' })],
         });
     });
 });

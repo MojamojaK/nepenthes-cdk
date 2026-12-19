@@ -1,7 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { LambdaFunctions } from './lambda-functions';
-import { EMAIL_ADDRESS, METRIC_NAMESPACE } from './constants';
+import { EMAIL_ADDRESS, METRIC_NAMESPACE, QUIET_END_HOUR } from './constants';
 import { NepenthesAlarms } from './nepenthes-alarms';
 import { NepenthesDashboard } from './nepenthes-dashboard';
 
@@ -62,6 +62,25 @@ export class NepenthesCDKStack extends cdk.Stack {
     const alarmSNSTopic = new cdk.aws_sns.Topic(this, "NAlarmTopic", { enforceSSL: true });
     alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesPushoverFunction));
     nepenthesAlams.alarms.forEach((alarm) => alarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(alarmSNSTopic)));
+
+    // When the quiet time ends, ring for alarms that started during it and are still on
+    const pushoverFunction = lambdaFunctions.nepenthesPushoverFunction;
+    pushoverFunction.addEnvironment("ALARM_TOPIC_ARN", alarmSNSTopic.topicArn);
+    pushoverFunction.role!.addToPrincipalPolicy(new cdk.aws_iam.PolicyStatement({
+      actions: ['cloudwatch:DescribeAlarms'],
+      resources: ['*'],
+    }));
+    cdk.Validations.of(pushoverFunction.role!).acknowledge({
+      id: 'AwsSolutions-IAM5[Resource::*]',
+      reason: 'Listing alarms by state covers every alarm in the account, so it cannot be limited to some; read-only',
+    });
+    const quietTimeEnd = new cdk.aws_events.Rule(this, "NQuietTimeEndRule", {
+      // EventBridge rules run on UTC, 9 hours behind Japan
+      schedule: cdk.aws_events.Schedule.cron({ hour: String((QUIET_END_HOUR + 24 - 9) % 24), minute: "0" }),
+    });
+    quietTimeEnd.addTarget(new cdk.aws_events_targets.LambdaFunction(pushoverFunction, {
+      event: cdk.aws_events.RuleTargetInput.fromObject({ quiet_time_ended: true }),
+    }));
 
     // Format alarm notifications for email delivery
     const formattedAlarmSNSTopic = new cdk.aws_sns.Topic(this, "NFormattedAlarmTopic", { enforceSSL: true });
