@@ -2,9 +2,6 @@ import os
 import pytest
 from unittest.mock import patch, MagicMock
 
-os.environ["SB_TOKEN"] = "test-token"
-os.environ["SB_SECRET_KEY"] = "test-secret"
-
 from nepenthes_pi_plug_on import lambda_handler, _turn_plug_on
 
 
@@ -16,6 +13,14 @@ class TestLambdaHandler:
         result = lambda_handler({}, None)
 
         assert result == {"items": ["ok"]}
+
+    @patch("nepenthes_pi_plug_on.call_with_retry")
+    def test_passes_switchbot_keys_from_ssm(self, mock_retry):
+        mock_retry.return_value = {"items": []}
+
+        lambda_handler({}, None)
+
+        assert mock_retry.call_args.args[:2] == ("value of /test/switchbot/token", "value of /test/switchbot/secret")
 
     @patch("nepenthes_pi_plug_on.call_with_retry")
     def test_passes_pi_device_name(self, mock_retry):
@@ -55,6 +60,7 @@ class TestTurnPlugOn:
 
         result = _turn_plug_on("device-123")
 
+        mock_headers.assert_called_once_with("value of /test/switchbot/token", "value of /test/switchbot/secret")
         mock_post.assert_called_once()
         call_kwargs = mock_post.call_args.kwargs
         assert call_kwargs["json"]["command"] == "turnOn"

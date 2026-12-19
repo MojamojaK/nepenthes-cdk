@@ -21,6 +21,15 @@ function copyDirRecursive(src: string, dest: string): void {
     }
 }
 
+/** Lets the role read these SSM parameters (and nothing else there). The default aws/ssm key needs no grant. */
+function allowParameters(role: iam.Role, names: string[]): void {
+    const stack = Stack.of(role);
+    role.addToPolicy(new iam.PolicyStatement({
+        actions: ['ssm:GetParameter'],
+        resources: names.map((name) => stack.formatArn({ service: 'ssm', resource: 'parameter', resourceName: name.replace(/^\//, '') })),
+    }));
+}
+
 function createLambdaRole(scope: Construct, id: string, logGroup: logs.LogGroup): iam.Role {
     const role = new iam.Role(scope, id, {
         assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
@@ -78,6 +87,8 @@ export class LambdaFunctions {
             retention: logs.RetentionDays.TWO_MONTHS,
             removalPolicy: RemovalPolicy.DESTROY,
         });
+        const pushoverRole = createLambdaRole(scope, 'NPushoverRole', pushoverLogGroup);
+        allowParameters(pushoverRole, [CONSTANTS.PARAM_PUSHOVER_API_KEY, CONSTANTS.PARAM_PAGEE_USER_KEY]);
         this.nepenthesPushoverFunction = new lambda.Function(scope, 'NPushoverAssetLambda', {
             runtime: lambda.Runtime.PYTHON_3_15,
             architecture: lambda.Architecture.ARM_64,
@@ -87,11 +98,11 @@ export class LambdaFunctions {
             environment: {
                 "QUIET_START_HOUR": String(CONSTANTS.QUIET_START_HOUR),
                 "QUIET_END_HOUR": String(CONSTANTS.QUIET_END_HOUR),
-                "PUSHOVER_API_KEY": CONSTANTS.PUSHOVER_API_KEY,
-                "PAGEE_USER_KEY": CONSTANTS.PAGEE_USER_KEY,
+                "PUSHOVER_API_KEY_PARAM": CONSTANTS.PARAM_PUSHOVER_API_KEY,
+                "PAGEE_USER_KEY_PARAM": CONSTANTS.PARAM_PAGEE_USER_KEY,
             },
             logGroup: pushoverLogGroup,
-            role: createLambdaRole(scope, 'NPushoverRole', pushoverLogGroup),
+            role: pushoverRole,
             retryAttempts: 1,
         });
 
@@ -113,6 +124,8 @@ export class LambdaFunctions {
             retention: logs.RetentionDays.TWO_MONTHS,
             removalPolicy: RemovalPolicy.DESTROY,
         });
+        const piPlugOnRole = createLambdaRole(scope, 'NPiPlugOnRole', piPlugOnLogGroup);
+        allowParameters(piPlugOnRole, [CONSTANTS.PARAM_SB_TOKEN, CONSTANTS.PARAM_SB_SECRET_KEY]);
         this.nepenthesPiPlugOnFunction = new lambda.Function(scope, "NPiPlugOnLambda", {
             runtime: lambda.Runtime.PYTHON_3_15,
             architecture: lambda.Architecture.ARM_64,
@@ -120,11 +133,11 @@ export class LambdaFunctions {
             code: lambdaCode,
             timeout: Duration.seconds(10),
             environment: {
-                "SB_TOKEN": CONSTANTS.SB_TOKEN,
-                "SB_SECRET_KEY": CONSTANTS.SB_SECRET_KEY,
+                "SB_TOKEN_PARAM": CONSTANTS.PARAM_SB_TOKEN,
+                "SB_SECRET_KEY_PARAM": CONSTANTS.PARAM_SB_SECRET_KEY,
             },
             logGroup: piPlugOnLogGroup,
-            role: createLambdaRole(scope, 'NPiPlugOnRole', piPlugOnLogGroup),
+            role: piPlugOnRole,
             retryAttempts: 0,
         });
     }

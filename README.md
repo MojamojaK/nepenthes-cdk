@@ -20,7 +20,6 @@ Shared Lambda modules: `alarm_formatter` (readable titles and bodies from alarm 
 - [Node.js](https://nodejs.org/) >= 20
 - [uv](https://docs.astral.sh/uv/) (`brew install uv`)
 - [AWS CDK CLI](https://docs.aws.amazon.com/cdk/v2/guide/cli.html) (`npm install -g aws-cdk`)
-- [dotenvx](https://dotenvx.com/) (`brew install dotenvx/brew/dotenvx`)
 - AWS credentials configured (`aws configure` or environment variables)
 - CDK bootstrap completed in your target account/region
 
@@ -41,25 +40,19 @@ Shared Lambda modules: `alarm_formatter` (readable titles and bodies from alarm 
 
 3. **Set up secrets**
 
-   The `.env` file in the repo is encrypted with [dotenvx](https://dotenvx.com/). To decrypt it locally, you need the `.env.keys` file containing the private key. Obtain this from a team member or your password manager, then place it in the project root.
+   Secrets are in AWS Systems Manager Parameter Store in `us-west-2`, never in this repo. Create them once in the
+   console (Systems Manager > Parameter Store > Create parameter), pasting each value there:
 
-   To create a new `.env` from scratch:
+   | Parameter | Type | Value |
+   |---|---|---|
+   | `/nepenthes/switchbot/token` | SecureString | SwitchBot token (SwitchBot app > Profile > Preferences > About > tap App Version 10 times > Developer Options) |
+   | `/nepenthes/switchbot/secret` | SecureString | SwitchBot secret key (same screen) |
+   | `/nepenthes/pushover/app-token` | SecureString | The Pushover application's API token |
+   | `/nepenthes/pushover/user-key` | SecureString | The Pushover user key that gets the pages |
+   | `/nepenthes/alarm-email` | String | Where alarm emails go |
 
-   ```sh
-   # Create a plaintext .env with your secrets
-   cat > .env << EOF
-   PUSHOVER_API_KEY=your_pushover_api_key
-   PAGEE_USER_KEY=your_pagee_user_key
-   EMAIL_ADDRESS=your_email@example.com
-   SB_TOKEN=your_switchbot_token
-   SB_SECRET_KEY=your_switchbot_secret
-   EOF
-
-   # Encrypt it
-   dotenvx encrypt
-   ```
-
-   This generates an encrypted `.env` (safe to commit) and a `.env.keys` file (do NOT commit).
+   SecureString uses the default `aws/ssm` key. The Lambdas read the values when they run and keep each for
+   10 minutes, so a changed value needs no deploy. The alarm email is read by CloudFormation at deploy.
 
 4. **Bootstrap CDK** (first time only)
 
@@ -97,14 +90,12 @@ npx cdk diff
 npx cdk deploy
 ```
 
-`dotenvx run` is configured in `cdk.json` as the app command prefix, so secrets are automatically decrypted from the `.env` file before CDK runs.
-
 ### Automated deployment (CI)
 
 Pushes to `main` trigger a GitHub Actions workflow that:
 
 1. Checks out the code
-2. Installs uv, dotenvx, and npm dependencies
+2. Installs uv and npm dependencies
 3. Builds the TypeScript
 4. Runs CDK tests (Jest) with coverage
 5. Runs Python tests (pytest) with coverage
@@ -113,14 +104,13 @@ Pushes to `main` trigger a GitHub Actions workflow that:
 
 Tests must pass before deployment proceeds.
 
-Secrets are decrypted in CI using the `DOTENV_PRIVATE_KEY` GitHub secret.
+CI needs no secrets besides the deploy role: the values stay in Parameter Store.
 
 #### GitHub secrets required
 
 | Secret | Description |
 |---|---|
 | `AWS_ROLE_ARN` | IAM role ARN for OIDC authentication |
-| `DOTENV_PRIVATE_KEY` | Private key to decrypt the `.env` file |
 
 ## Project Structure
 
@@ -142,7 +132,6 @@ Secrets are decrypted in CI using the `DOTENV_PRIVATE_KEY` GitHub secret.
 │   ├── tests/                     # Python unit tests (pytest)
 │   └── pyproject.toml             # Python dev dependencies and coverage config (uv)
 ├── test/                         # CDK Jest tests
-├── .env                          # Encrypted secrets (safe to commit)
 ├── .github/workflows/deploy.yml  # CI/CD pipeline
 ├── cdk.json                      # CDK configuration
 ├── package.json
@@ -160,5 +149,3 @@ Secrets are decrypted in CI using the `DOTENV_PRIVATE_KEY` GitHub secret.
 | `npx cdk synth` | Emit CloudFormation template |
 | `npx cdk diff` | Compare deployed stack with local |
 | `npx cdk deploy` | Deploy to AWS |
-| `dotenvx set KEY value` | Add/update a secret (auto-encrypts) |
-| `dotenvx get KEY` | Read a decrypted secret value |

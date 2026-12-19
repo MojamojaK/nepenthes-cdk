@@ -1,7 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { LambdaFunctions } from './lambda-functions';
-import { EMAIL_ADDRESS, METRIC_NAME_HEARTBEAT, METRIC_NAMESPACE, QUIET_END_HOUR } from './constants';
+import { METRIC_NAME_HEARTBEAT, METRIC_NAMESPACE, PARAM_ALARM_EMAIL, QUIET_END_HOUR } from './constants';
 import { NepenthesAlarms } from './nepenthes-alarms';
 
 export class NepenthesCDKStack extends cdk.Stack {
@@ -79,7 +79,8 @@ export class NepenthesCDKStack extends cdk.Stack {
     new cdk.aws_sns.Subscription(this, "NAlarmEmailSubscription", {
       topic: formattedAlarmSNSTopic,
       protocol: cdk.aws_sns.SubscriptionProtocol.EMAIL,
-      endpoint: EMAIL_ADDRESS,
+      // Resolved by CloudFormation at deploy, so the address isn't in the repo or the synthesized template
+      endpoint: cdk.aws_ssm.StringParameter.valueForStringParameter(this, PARAM_ALARM_EMAIL),
     });
     formattedAlarmSNSTopic.grantPublish(lambdaFunctions.nepenthesAlarmEmailFormatterFunction);
     lambdaFunctions.nepenthesAlarmEmailFormatterFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
