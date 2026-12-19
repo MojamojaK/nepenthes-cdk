@@ -103,7 +103,10 @@ export class LambdaFunctions {
             architecture: lambda.Architecture.ARM_64,
             handler: 'nepenthes_pushover.lambda_handler',
             code: lambdaCode,
+            timeout: Duration.seconds(20),
             environment: {
+                "QUIET_START_HOUR": String(CONSTANTS.QUIET_START_HOUR),
+                "QUIET_END_HOUR": String(CONSTANTS.QUIET_END_HOUR),
                 "PUSHOVER_API_KEY": CONSTANTS.PUSHOVER_API_KEY,
                 "PAGEE_USER_KEY": CONSTANTS.PAGEE_USER_KEY,
             },

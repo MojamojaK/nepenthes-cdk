@@ -26,6 +26,10 @@ export const METRIC_NAME_COOLER_FROZEN = "CoolerFrozen";
 export const METRIC_NAME_DESIRED_TEMPERATURE = "DesiredTemperature";
 export const METRIC_NAME_TEMPERATURE_DIFF = "TemperatureDiff";
 
+// Pushover makes no sound from QUIET_START_HOUR until QUIET_END_HOUR the next morning (Japan time, whole hours)
+export const QUIET_START_HOUR = 23;
+export const QUIET_END_HOUR = 10;
+
 // Alarm thresholds (single source of truth for alarms and dashboard annotations)
 export const THRESHOLD_TEMPERATURE_HIGH = 26.0;
 export const THRESHOLD_TEMPERATURE_LOW = 10.0;

@@ -1,11 +1,25 @@
+import datetime
 import os
 import json
 from unittest.mock import patch, MagicMock
+
+import pytest
 
 os.environ["PUSHOVER_API_KEY"] = "test-api-key"
 os.environ["PAGEE_USER_KEY"] = "test-user-key"
 
 from nepenthes_pushover import lambda_handler
+from quiet_hours import JST
+
+
+def _jst(hour, minute=0, day=20):
+    return datetime.datetime(2026, 12, day, hour, minute, tzinfo=JST)
+
+
+@pytest.fixture(autouse=True)
+def clock():
+    with patch("nepenthes_pushover.now_jst", return_value=_jst(15)) as now:
+        yield now
 
 
 def _make_event(state="ALARM"):
@@ -62,3 +76,50 @@ class TestLambdaHandler:
         mock_post.assert_not_called()
         assert result["statusCode"] == 200
         assert result["body"] == "skipped OK state"
+
+    @pytest.mark.parametrize("now, priority", [
+        (_jst(22, 59), 2), (_jst(23), -1), (_jst(0), -1), (_jst(6, 11), -1), (_jst(9, 59), -1), (_jst(10), 2),
+    ])
+    @patch("nepenthes_pushover.requests.post")
+    def test_silent_in_the_quiet_time(self, mock_post, now, priority, clock):
+        clock.return_value = now
+        mock_post.return_value = MagicMock(status_code=200, text='{"status": 1}')
+
+        lambda_handler(_make_event("ALARM"), None)
+
+        data = mock_post.call_args.kwargs["data"]
+        assert data["priority"] == priority
+        assert ("sound" in data) == ("retry" in data) == ("expire" in data) == (priority == 2)
+
+
+def _alarm(name, since, topic="arn:topic:alarm"):
+    # CloudWatch gives times in UTC
+    return {"AlarmName": name, "AlarmActions": [topic], "StateTransitionedTimestamp": since.astimezone(datetime.timezone.utc)}
+
+
+class TestQuietTimeEnded:
+    def _run(self, clock, alarms):
+        clock.return_value = _jst(10, 0)
+        with patch("nepenthes_pushover.cloud_watch") as cloud_watch, patch("nepenthes_pushover.requests.post") as post:
+            cloud_watch.get_paginator.return_value.paginate.return_value = [{"MetricAlarms": [a]} for a in alarms]
+            post.return_value = MagicMock(status_code=200, text='{"status": 1}')
+            result = lambda_handler({"quiet_time_ended": True}, None)
+            assert cloud_watch.get_paginator.return_value.paginate.call_args.kwargs["StateValue"] == "ALARM"
+        return result, post
+
+    def test_rings_once_for_everything_left_from_the_night(self, clock):
+        _, post = self._run(clock, [_alarm("Cold", _jst(6, 11)), _alarm("Pi", _jst(23, 0, day=19))])
+        post.assert_called_once()
+        data = post.call_args.kwargs["data"]
+        assert data["priority"] == 2
+        assert data["title"] == "Still on since the night: 2 alarm(s)"
+        assert data["message"] == "23:00 Pi\n06:11 Cold"
+
+    def test_leaves_out_alarms_that_already_rang_or_never_page(self, clock):
+        result, post = self._run(clock, [
+            _alarm("Rang last evening", _jst(22, 59, day=19)),
+            _alarm("Rings by itself", _jst(10, 0)),
+            _alarm("Another topic", _jst(6), topic="arn:topic:other"),
+        ])
+        post.assert_not_called()
+        assert result["body"] == "no alarms left from the quiet time"

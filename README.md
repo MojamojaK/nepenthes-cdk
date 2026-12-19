@@ -6,7 +6,7 @@ AWS CDK infrastructure for the Nepenthes home monitoring system. Deploys Lambda 
 
 - **Lambda Functions** (Python 3.12)
   - `nepenthes_log_puller` — Processes IoT messages and publishes CloudWatch metrics
-  - `nepenthes_pushover` — Sends formatted alarm notifications via Pushover
+  - `nepenthes_pushover` — Sends formatted alarm notifications via Pushover, without sound from 23:00 to 10:00 Japan time; at 10:00 it rings for alarms still on from the night
   - `nepenthes_alarm_email_formatter` — Formats CloudWatch alarms and republishes to a dedicated SNS topic for readable email delivery
   - `nepenthes_online_plug_status` — Checks SwitchBot smart plug status every 2 minutes (discovers device IDs dynamically via SwitchBot API)
   - `nepenthes_pi_plug_on` — Powers on the Pi device via SwitchBot API when offline
