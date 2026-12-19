@@ -65,7 +65,11 @@ export class NepenthesCDKStack extends cdk.Stack {
 
     // Format alarm notifications for email delivery
     const formattedAlarmSNSTopic = new cdk.aws_sns.Topic(this, "NFormattedAlarmTopic", { enforceSSL: true });
-    formattedAlarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.EmailSubscription(EMAIL_ADDRESS));
+    new cdk.aws_sns.Subscription(this, "NAlarmEmailSubscription", {
+      topic: formattedAlarmSNSTopic,
+      protocol: cdk.aws_sns.SubscriptionProtocol.EMAIL,
+      endpoint: EMAIL_ADDRESS,
+    });
     formattedAlarmSNSTopic.grantPublish(lambdaFunctions.nepenthesAlarmEmailFormatterFunction);
     lambdaFunctions.nepenthesAlarmEmailFormatterFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
     alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesAlarmEmailFormatterFunction));
@@ -79,6 +83,17 @@ export class NepenthesCDKStack extends cdk.Stack {
     const nPiInvalidLowSevSNSTopic = new cdk.aws_sns.Topic(this, "NPiInvalidLowSevTopic", { enforceSSL: true });
     nPiInvalidLowSevSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesPiPlugOnFunction));
     nepenthesAlams.nPiInvalidLowSevAlarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(nPiInvalidLowSevSNSTopic));
+
+    // enforceSSL attaches a topic policy that replaces the SNS default one, so CloudWatch needs an explicit grant
+    for (const topic of [alarmSNSTopic, okActionSNSTopic, nPiInvalidLowSevSNSTopic]) {
+      topic.addToResourcePolicy(new cdk.aws_iam.PolicyStatement({
+        sid: 'AllowCloudWatchAlarmsPublish',
+        principals: [new cdk.aws_iam.ServicePrincipal('cloudwatch.amazonaws.com')],
+        actions: ['sns:Publish'],
+        resources: [topic.topicArn],
+        conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
+      }));
+    }
 
     // CloudWatch Dashboard for at-a-glance monitoring
     new NepenthesDashboard(this, nepenthesAlams.alarms);
