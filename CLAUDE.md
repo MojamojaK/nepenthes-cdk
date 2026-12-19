@@ -18,7 +18,7 @@ Pi --MQTT--> IoT rule --> Heartbeat metric
      (SwitchBot turnOn)          Lambda
 ```
 
-The heartbeat is 1 when every plug and at least one meter answer the Pi. No message counts as 0.
+The rule writes a heartbeat of 1 when every plug and at least one meter answer the Pi, and otherwise nothing. The alarms count a period without one as bad.
 
 ## Build & Test
 

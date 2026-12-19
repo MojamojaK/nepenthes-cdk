@@ -123,31 +123,22 @@ describe('Log Groups', () => {
 });
 
 describe('IoT Rule', () => {
-    test('writes only the heartbeat metric', () => {
+    test('writes only the heartbeat metric, as a fixed 1 for good heartbeats', () => {
         template.resourceCountIs('AWS::IoT::TopicRule', 1);
         template.hasResourceProperties('AWS::IoT::TopicRule', {
             TopicRulePayload: {
-                Sql: "SELECT should_heartbeat FROM 'log/nepenthes/nhome'",
+                Sql: "SELECT should_heartbeat FROM 'log/nepenthes/nhome' WHERE should_heartbeat = true",
                 RuleDisabled: false,
                 Actions: [{
                     CloudwatchMetric: {
                         MetricNamespace: 'NHomeZero',
                         MetricName: 'Heartbeat',
                         MetricUnit: 'None',
-                        MetricValue: '${CASE should_heartbeat WHEN true THEN 1 ELSE 0 END}',
+                        MetricValue: '1',
                     },
                 }],
             },
         });
-    });
-
-    test('the action does not use a name made by the SELECT, which IoT templates cannot see', () => {
-        const [rule] = Object.values(template.findResources('AWS::IoT::TopicRule'));
-        const { Sql, Actions } = rule.Properties.TopicRulePayload;
-        const aliases = [...Sql.matchAll(/\bAS\s+(\w+)/gi)].map((match) => match[1]);
-        for (const alias of aliases) {
-            expect(Actions[0].CloudwatchMetric.MetricValue).not.toMatch(new RegExp(`\\b${alias}\\b`));
-        }
     });
 
     test('nothing polls: the only schedule is the end of the quiet time', () => {
