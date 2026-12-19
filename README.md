@@ -1,65 +1,19 @@
 # Nepenthes CDK
 
-AWS CDK infrastructure for the Nepenthes home monitoring system. Deploys Lambda functions, IoT rules, EventBridge schedules, SNS topics, and CloudWatch alarms to monitor and manage Nepenthes (tropical pitcher plant) growing conditions.
+AWS CDK infrastructure with one job: noticing when the Raspberry Pi that runs the Nepenthes (tropical pitcher plant) terrarium goes silent. It turns the Pi's plug on, and pages the owner if that doesn't help.
+
+Readings, charts, settings and every other alert are in `nepenthes-server`, on the owner's Mac. This part stays in AWS because it has to work when the house's own machines don't.
 
 ## Architecture
 
-- **Lambda Functions** (Python 3.12)
-  - `nepenthes_log_puller` — Processes IoT messages and publishes CloudWatch metrics
-  - `nepenthes_pushover` — Sends formatted alarm notifications via Pushover, without sound from 23:00 to 10:00 Japan time; at 10:00 it rings for alarms still on from the night
-  - `nepenthes_alarm_email_formatter` — Formats CloudWatch alarms and republishes to a dedicated SNS topic for readable email delivery
-  - `nepenthes_online_plug_status` — Checks SwitchBot smart plug status every 2 minutes (discovers device IDs dynamically via SwitchBot API)
-  - `nepenthes_pi_plug_on` — Powers on the Pi device via SwitchBot API when offline
-  - `alarm_formatter` — Shared module that parses raw CloudWatch alarm JSON into human-readable titles and bodies
-  - `switchbot` — SwitchBot API client with dynamic device ID discovery and caching
-- **AWS IoT** — Topic rule subscribing to `log/nepenthes/nhome`
-- **EventBridge** — Cron schedule (every 2 min) for plug status checks
-- **SNS** — Alarm topic (triggers Pushover + email formatter Lambdas), formatted alarm topic (email delivery), and Pi low-severity topic
-- **CloudWatch Alarms** — Temperature, humidity, battery, heartbeat, plug power/status
+1. The Pi ([sb-nepenthes-environment](https://github.com/MojamojaK/sb-nepenthes-environment)) publishes to the MQTT topic `log/nepenthes/nhome` every 2 minutes. `should_heartbeat` is true when every plug and at least one meter answer it.
+2. An IoT topic rule writes that as the CloudWatch metric `NHomeZero` / `Heartbeat` (1 or 0). No Lambda is involved.
+3. Two alarms look at it in 15-minute periods, where a period without a good heartbeat, or without any, is bad:
+   - **1 bad period:** `nepenthes_pi_plug_on` turns the plug "N. Pi" on through the SwitchBot API. Nobody is told.
+   - **3 bad periods:** `nepenthes_pushover` pages the owner and `nepenthes_alarm_email_formatter` sends an email. Recovery is emailed too.
+4. Pushover makes no sound from 23:00 to 10:00 Japan time. At 10:00 it rings if the page alarm started in that time and is still on.
 
-## Related Repository
-
-This repo is the **cloud-side infrastructure** — it deploys AWS resources that ingest sensor data, evaluate alarms, and send notifications. The companion repo [**sb-nepenthes-environment**](https://github.com/MojamojaK/sb-nepenthes-environment) is the **device-side application** that runs on a Raspberry Pi Zero W, scanning SwitchBot sensors over BLE, evaluating growing conditions, toggling smart plugs, and pushing telemetry to the cloud via MQTT.
-
-### Data Flow
-
-```
-Raspberry Pi Zero W (sb-nepenthes-environment)          AWS (nepenthes-cdk)
-┌──────────────────────────────────────────┐    ┌──────────────────────────────────────────────┐
-│                                          │    │                                              │
-│  BLE scan (SwitchBot sensors)            │    │  IoT Core                                    │
-│       │                                  │    │    │  topic: log/nepenthes/nhome              │
-│       ▼                                  │    │    ▼                                          │
-│  Evaluate conditions                     │    │  nepenthes_log_puller Lambda                  │
-│  (heartbeat, thresholds)                 │    │    │                                          │
-│       │                                  │    │    ▼                                          │
-│       ├──▶ Toggle plugs (BLE)            │    │  CloudWatch Metrics & Alarms                  │
-│       │                                  │    │    │                                          │
-│       ▼                                  │    │    ├──▶ NAlarmTopic (SNS)                     │
-│  log_push.py ── MQTT ──────────────────────────▶   │    ├──▶ nepenthes_pushover Lambda       │
-│                                          │    │    │    └──▶ nepenthes_alarm_email_formatter  │
-│                                          │    │    │              └──▶ Email (SNS)            │
-│                                          │    │    │                                          │
-│                                          │    │    └──▶ NPiInvalidLowSevTopic (SNS)          │
-│                  ◀── SwitchBot API ──────────────────── nepenthes_pi_plug_on Lambda           │
-│                                          │    │         (power-cycle Pi)                      │
-│                                          │    │                                              │
-│                                          │    │  EventBridge (every 5 min)                    │
-│                                          │    │    └──▶ nepenthes_online_plug_status Lambda   │
-│                  ◀── SwitchBot API ──────────────────── (check plug power/status)             │
-│                                          │    │                                              │
-└──────────────────────────────────────────┘    └──────────────────────────────────────────────┘
-```
-
-### Integration Points
-
-| Integration | Device Side (sb-nepenthes-environment) | Cloud Side (nepenthes-cdk) |
-|---|---|---|
-| **MQTT telemetry** | `executors/log_push.py` publishes state JSON to AWS IoT Core | IoT topic rule on `log/nepenthes/nhome` triggers `nepenthes_log_puller` Lambda, which pushes metrics to CloudWatch |
-| **Heartbeat** | `evaluators/heartbeat.py` includes a heartbeat flag in the MQTT payload | CloudWatch alarm on missing heartbeat triggers `nepenthes_pi_plug_on` to power-cycle the Pi via SwitchBot API |
-| **SwitchBot API credentials** | Uses `SB_TOKEN` / `SB_SECRET_KEY` for BLE device discovery and local plug control | Same credentials used by `nepenthes_online_plug_status` and `nepenthes_pi_plug_on` Lambdas |
-| **Device naming** | Aliases like *N. Meter 1*, *N. Peltier Upper* defined in `config/desired_states.py` | Same names appear in `lib/constants.ts` as CloudWatch metric dimensions |
-| **Monitoring & alerting** | Reads sensors and pushes raw state to the cloud | Processes telemetry into CloudWatch metrics/alarms; sends Pushover + email alerts via SNS |
+Shared Lambda modules: `alarm_formatter` (readable titles and bodies from alarm JSON) and `switchbot` (API client that finds device IDs by name).
 
 ## Prerequisites
 
@@ -175,18 +129,15 @@ Secrets are decrypted in CI using the `DOTENV_PRIVATE_KEY` GitHub secret.
 ├── bin/
 │   └── nepenthes_cdk.ts          # CDK app entry point
 ├── lib/
-│   ├── nepenthes_cdk-stack.ts    # Main stack (IoT, EventBridge, SNS)
+│   ├── nepenthes_cdk-stack.ts    # Main stack (IoT rule, SNS)
 │   ├── lambda-functions.ts       # Lambda function definitions
 │   ├── nepenthes-alarms.ts       # CloudWatch alarm definitions
 │   └── constants.ts              # Environment variables and metric names
 ├── lambda/                       # Python Lambda function source code
-│   ├── nepenthes_log_puller.py
 │   ├── nepenthes_pushover.py
 │   ├── nepenthes_alarm_email_formatter.py
-│   ├── nepenthes_online_plug_status.py
 │   ├── nepenthes_pi_plug_on.py
 │   ├── alarm_formatter.py         # Shared alarm formatting logic
-│   ├── cloudwatch.py
 │   ├── switchbot.py               # SwitchBot API client with dynamic device discovery
 │   ├── tests/                     # Python unit tests (pytest)
 │   └── pyproject.toml             # Python dev dependencies and coverage config (uv)
