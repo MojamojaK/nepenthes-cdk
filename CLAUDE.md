@@ -2,26 +2,23 @@
 
 ## Project Overview
 
-Nepenthes-CDK is an AWS CDK (TypeScript) project that monitors a Nepenthes (tropical pitcher plant) growing environment. It ingests IoT sensor data, publishes CloudWatch metrics, triggers alarms, and sends notifications via Pushover and email.
+Nepenthes-CDK is an AWS CDK (TypeScript) project with one job: noticing when the Raspberry Pi that runs the Nepenthes terrarium goes silent. It turns the Pi's plug on, and pages the owner if that doesn't help. Readings, dashboards and every other alert are in nepenthes-server on the owner's Mac.
 
 ## Architecture
 
 ```
-IoT Device --> AWS IoT Rule --> log_puller Lambda --> CloudWatch Metrics --> Alarms
-                                                                              |
-                                                          +-------------------+-------------------+
-                                                          |                                       |
-                                                    NAlarmTopic                             NOkActionTopic
-                                                     /        \                                   |
-                                            Pushover Lambda   Email Formatter Lambda    Email Formatter Lambda
-                                                  |                    |                          |
-                                          Pushover App         NFormattedAlarmTopic        NFormattedAlarmTopic
-                                                                       |                          |
-                                                                   Email (SNS)               Email (SNS)
-
-EventBridge (*/5 min) --> online_plug_status Lambda --> SwitchBot API --> CloudWatch Metrics
-Pi Low-Sev Alarm --> pi_plug_on Lambda --> SwitchBot turnOn (auto-recovery)
+Pi --MQTT--> IoT rule --> Heartbeat metric
+                              |
+      1 bad 15-min period     |     3 bad periods in a row
+   NHeartbeatPowerOnAlarm <---+---> NHomeHeartbeatMissingAlarm
+              |                            |            \
+      NPiPowerOnTopic                 NAlarmTopic   NOkActionTopic (recovery)
+              |                       /         \         |
+     pi_plug_on Lambda          Pushover   Email formatter Lambda --> NFormattedAlarmTopic --> Email
+     (SwitchBot turnOn)          Lambda
 ```
+
+The heartbeat is 1 when every plug and at least one meter answer the Pi. No message counts as 0.
 
 ## Build & Test
 
@@ -48,11 +45,10 @@ Secrets are encrypted with dotenvx in `.env`. They are decrypted at build time v
 ## Project Structure
 
 - `bin/nepenthes_cdk.ts` - CDK app entry point (includes cdk-nag)
-- `lib/constants.ts` - Single source of truth: secrets, metric names, thresholds, device names
-- `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule, EventBridge, SNS topics, IAM policies
-- `lib/lambda-functions.ts` - All 5 Lambda function definitions (Python 3.15, ARM64)
-- `lib/nepenthes-alarms.ts` - 13 CloudWatch alarms across 4 categories
-- `lib/nepenthes-dashboard.ts` - CloudWatch Dashboard (NHome-Nepenthes)
+- `lib/constants.ts` - Secrets and the heartbeat metric's name
+- `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics
+- `lib/lambda-functions.ts` - The 3 Lambda functions (Python 3.15, ARM64)
+- `lib/nepenthes-alarms.ts` - The 2 heartbeat alarms
 - `lambda/` - Python Lambda source code and tests
 - `test/` - CDK unit tests (Jest)
 - `.github/workflows/deploy.yml` - CI/CD: test then deploy on push to main
@@ -61,18 +57,14 @@ Secrets are encrypted with dotenvx in `.env`. They are decrypted at build time v
 
 | Function | Trigger | Purpose |
 |---|---|---|
-| `nepenthes_log_puller` | IoT Rule (`log/nepenthes/nhome`) | Parses IoT messages, publishes metrics (Heartbeat, Valid, Temperature, Humidity, Battery, Switch, Power) |
 | `nepenthes_pushover` | SNS (NAlarmTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
-| `nepenthes_online_plug_status` | EventBridge (every 5 min) | Queries SwitchBot API for plug status, publishes Switch/Power/Valid metrics |
-| `nepenthes_pi_plug_on` | SNS (NPiInvalidLowSevTopic) | Auto-recovers N.Pi by sending SwitchBot turnOn command |
+| `nepenthes_pi_plug_on` | SNS (NPiPowerOnTopic) | Turns the Pi's plug ("N. Pi") on through the SwitchBot API |
 
 ## CloudWatch Metrics
 
 - **Namespace**: `NHomeZero`
-- **Metric types**: Heartbeat, Valid, Temperature, Humidity, Battery, Switch, Power
-- **Dimensions**: `Meter` (sensor devices) or `Plug` (smart plugs)
-- **Key devices**: N. Meter 1, N. Meter 2 (meters); N.Pi, N.Fan (plugs)
+- **Heartbeat** (no dimensions) is the only metric still written. Older ones (Temperature, Power, ...) stay readable until CloudWatch expires them, after 15 months.
 
 ## AWS CLI
 
@@ -89,15 +81,9 @@ aws cloudformation describe-stack-events --stack-name NepenthesCDKStack \
 aws cloudwatch list-metrics --namespace "NHomeZero" \
   --query 'Metrics[*].[MetricName, Dimensions[0].Name, Dimensions[0].Value]' --output table
 
-# Query a metric (e.g. Temperature for N. Meter 1, last hour)
+# Heartbeat over the last hour
 aws cloudwatch get-metric-data \
-  --metric-data-queries '[{"Id":"m1","MetricStat":{"Metric":{"Namespace":"NHomeZero","MetricName":"Temperature","Dimensions":[{"Name":"Meter","Value":"N. Meter 1"}]},"Period":300,"Stat":"Average"},"ReturnData":true}]' \
-  --start-time "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
-  --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --output json
-
-# Query plug power (e.g. N. Pump)
-aws cloudwatch get-metric-data \
-  --metric-data-queries '[{"Id":"p1","MetricStat":{"Metric":{"Namespace":"NHomeZero","MetricName":"Power","Dimensions":[{"Name":"Plug","Value":"N. Pump"}]},"Period":300,"Stat":"Average"},"ReturnData":true}]' \
+  --metric-data-queries '[{"Id":"h","MetricStat":{"Metric":{"Namespace":"NHomeZero","MetricName":"Heartbeat"},"Period":300,"Stat":"Maximum"},"ReturnData":true}]' \
   --start-time "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
   --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --output json
 
@@ -135,14 +121,6 @@ The Pushover Lambda expects an SNS-wrapped CloudWatch alarm event. Example test 
 ```
 
 **Warning**: The Pushover Lambda sends priority 2 (critical) notifications that repeat every 2 minutes until acknowledged (silent ones from 23:00 to 10:00 JST). Only invoke for genuine testing.
-
-## Key Constants (lib/constants.ts)
-
-All metric names, alarm thresholds, and device names are centralized in `lib/constants.ts`. When adding new devices or changing thresholds, update this file — alarms, dashboard, and Lambda config all derive from it.
-
-- Thresholds: Temperature high 26.0 / low 10.0, Humidity low 50.0, Battery low 5
-- Meters: "N. Meter 1", "N. Meter 2"
-- Plugs: "N.Pi", "N.Fan"
 
 ## CI/CD
 

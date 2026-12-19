@@ -1,9 +1,8 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { LambdaFunctions } from './lambda-functions';
-import { EMAIL_ADDRESS, METRIC_NAMESPACE, QUIET_END_HOUR } from './constants';
+import { EMAIL_ADDRESS, METRIC_NAME_HEARTBEAT, METRIC_NAMESPACE, QUIET_END_HOUR } from './constants';
 import { NepenthesAlarms } from './nepenthes-alarms';
-import { NepenthesDashboard } from './nepenthes-dashboard';
 
 export class NepenthesCDKStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -12,50 +11,41 @@ export class NepenthesCDKStack extends cdk.Stack {
     // Create a Lambda function with code from the "src/lambda" directory
     const lambdaFunctions = new LambdaFunctions(this);
 
-    // Build Log Puller AWS IOT Topic Rule
-    const logPullerTopicRule = new cdk.aws_iot.CfnTopicRule(this, "NLogPullerPublishRule", {
-      topicRulePayload: {
-        description: "Log Puller for N.Home",
-        actions: [{
-          lambda: {
-            functionArn: lambdaFunctions.nepenthesLogPullerFunction.functionArn
-          }
-        }],
-        ruleDisabled: false,
-        sql: "SELECT * FROM 'log/nepenthes/nhome'",
-        awsIotSqlVersion: "2016-03-23",
-      }
+    // The Pi's heartbeat goes straight from its MQTT message to the metric; everything else it measures goes to
+    // nepenthes-server on the Mac. The rule can write only this one metric, whatever the message says.
+    const heartbeatRuleRole = new cdk.aws_iam.Role(this, "NHeartbeatRuleRole", {
+      assumedBy: new cdk.aws_iam.ServicePrincipal("iot.amazonaws.com"),
     });
-    // Link AWS IOT Topic Rule to log puller Lambda function
-    lambdaFunctions.nepenthesLogPullerFunction.addPermission(
-        'AddIotTopicRuleTrigger',
-        {
-          principal: new cdk.aws_iam.ServicePrincipal("iot.amazonaws.com"),
-          sourceArn: logPullerTopicRule.attrArn,
-        }
-    );
-    // Grant CloudWatch PutMetricData scoped to our namespace
-    const putMetricPolicy = new cdk.aws_iam.PolicyStatement({
+    heartbeatRuleRole.addToPolicy(new cdk.aws_iam.PolicyStatement({
       actions: ['cloudwatch:PutMetricData'],
       resources: ['*'],
       conditions: {
         StringEquals: { 'cloudwatch:namespace': METRIC_NAMESPACE },
       },
+    }));
+    cdk.Validations.of(heartbeatRuleRole).acknowledge({
+      id: 'AwsSolutions-IAM5[Resource::*]',
+      reason: 'PutMetricData does not support resource-level permissions; scoped by cloudwatch:namespace condition',
     });
-    lambdaFunctions.nepenthesLogPullerFunction.role!.addToPrincipalPolicy(putMetricPolicy);
-    lambdaFunctions.nepenthesOnlinePlugStatusFunction.role!.addToPrincipalPolicy(putMetricPolicy);
-
-    // cloudwatch:PutMetricData does not support resource-level permissions (scoped by namespace condition)
-    for (const fn of [lambdaFunctions.nepenthesLogPullerFunction, lambdaFunctions.nepenthesOnlinePlugStatusFunction]) {
-      cdk.Validations.of(fn.role!).acknowledge({
-        id: 'AwsSolutions-IAM5[Resource::*]',
-        reason: 'PutMetricData does not support resource-level permissions; scoped by cloudwatch:namespace condition',
-      });
-    }
-
-    // Setup Schedule to run Online Plug Status Lambda Function per cron schedule
-    const onlineMetricSchedule = new cdk.aws_events.Rule(this, "NOnlineMetricRule", {schedule: cdk.aws_events.Schedule.cron({minute: "*/5"})});
-    onlineMetricSchedule.addTarget(new cdk.aws_events_targets.LambdaFunction(lambdaFunctions.nepenthesOnlinePlugStatusFunction));
+    const heartbeatRule = new cdk.aws_iot.CfnTopicRule(this, "NHeartbeatRule", {
+      topicRulePayload: {
+        description: "Heartbeat metric for N.Home",
+        actions: [{
+          cloudwatchMetric: {
+            metricNamespace: METRIC_NAMESPACE,
+            metricName: METRIC_NAME_HEARTBEAT,
+            metricUnit: "None",
+            metricValue: "${heartbeat}",
+            roleArn: heartbeatRuleRole.roleArn,
+          }
+        }],
+        ruleDisabled: false,
+        sql: "SELECT CASE should_heartbeat WHEN true THEN 1 ELSE 0 END AS heartbeat FROM 'log/nepenthes/nhome'",
+        awsIotSqlVersion: "2016-03-23",
+      }
+    });
+    // IoT checks that it can assume the role when the rule is made, so the policy has to be there first.
+    heartbeatRule.node.addDependency(heartbeatRuleRole);
 
     // Setup SNS to alarm
     const nepenthesAlams = new NepenthesAlarms(this);
@@ -98,13 +88,13 @@ export class NepenthesCDKStack extends cdk.Stack {
     okActionSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesAlarmEmailFormatterFunction));
     nepenthesAlams.alarms.forEach((alarm) => alarm.addOkAction(new cdk.aws_cloudwatch_actions.SnsAction(okActionSNSTopic)));
 
-    // Setup trigger lambda when N.Pi is offline for 5 minutes
-    const nPiInvalidLowSevSNSTopic = new cdk.aws_sns.Topic(this, "NPiInvalidLowSevTopic", { enforceSSL: true });
-    nPiInvalidLowSevSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesPiPlugOnFunction));
-    nepenthesAlams.nPiInvalidLowSevAlarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(nPiInvalidLowSevSNSTopic));
+    // Heartbeat gone: first turn the Pi's plug on, without telling anyone. The page above comes only if that didn't help.
+    const powerOnTopic = new cdk.aws_sns.Topic(this, "NPiPowerOnTopic", { enforceSSL: true });
+    powerOnTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesPiPlugOnFunction));
+    nepenthesAlams.powerOnAlarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(powerOnTopic));
 
     // enforceSSL attaches a topic policy that replaces the SNS default one, so CloudWatch needs an explicit grant
-    for (const topic of [alarmSNSTopic, okActionSNSTopic, nPiInvalidLowSevSNSTopic]) {
+    for (const topic of [alarmSNSTopic, okActionSNSTopic, powerOnTopic]) {
       topic.addToResourcePolicy(new cdk.aws_iam.PolicyStatement({
         sid: 'AllowCloudWatchAlarmsPublish',
         principals: [new cdk.aws_iam.ServicePrincipal('cloudwatch.amazonaws.com')],
@@ -113,8 +103,5 @@ export class NepenthesCDKStack extends cdk.Stack {
         conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
       }));
     }
-
-    // CloudWatch Dashboard for at-a-glance monitoring
-    new NepenthesDashboard(this, nepenthesAlams.alarms);
   }
 }

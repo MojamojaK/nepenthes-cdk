@@ -25,18 +25,11 @@ describe('Constants', () => {
 });
 
 describe('Lambda Functions', () => {
-    test('creates 5 Lambda functions with Python 3.15 runtime', () => {
-        template.resourceCountIs('AWS::Lambda::Function', 5);
+    test('creates 3 Lambda functions with Python 3.15 runtime', () => {
+        template.resourceCountIs('AWS::Lambda::Function', 3);
 
         template.hasResourceProperties('AWS::Lambda::Function', {
             Runtime: 'python3.15',
-        });
-    });
-
-    test('log puller function has correct handler and timeout', () => {
-        template.hasResourceProperties('AWS::Lambda::Function', {
-            Handler: 'nepenthes_log_puller.lambda_handler',
-            Timeout: 7,
         });
     });
 
@@ -49,13 +42,6 @@ describe('Lambda Functions', () => {
                     PAGEE_USER_KEY: 'test-pagee-key',
                 },
             },
-        });
-    });
-
-    test('online plug status function has correct handler and timeout', () => {
-        template.hasResourceProperties('AWS::Lambda::Function', {
-            Handler: 'nepenthes_online_plug_status.lambda_handler',
-            Timeout: 10,
         });
     });
 
@@ -89,8 +75,8 @@ describe('Lambda Functions', () => {
 });
 
 describe('Log Groups', () => {
-    test('creates 5 log groups with 60-day retention', () => {
-        template.resourceCountIs('AWS::Logs::LogGroup', 5);
+    test('creates 3 log groups with 60-day retention', () => {
+        template.resourceCountIs('AWS::Logs::LogGroup', 3);
 
         template.hasResourceProperties('AWS::Logs::LogGroup', {
             RetentionInDays: 60,
@@ -99,24 +85,27 @@ describe('Log Groups', () => {
 });
 
 describe('IoT Rule', () => {
-    test('creates IoT topic rule with correct SQL', () => {
+    test('writes only the heartbeat metric', () => {
         template.resourceCountIs('AWS::IoT::TopicRule', 1);
-
         template.hasResourceProperties('AWS::IoT::TopicRule', {
             TopicRulePayload: {
-                Sql: "SELECT * FROM 'log/nepenthes/nhome'",
-                AwsIotSqlVersion: '2016-03-23',
+                Sql: "SELECT CASE should_heartbeat WHEN true THEN 1 ELSE 0 END AS heartbeat FROM 'log/nepenthes/nhome'",
                 RuleDisabled: false,
+                Actions: [{
+                    CloudwatchMetric: {
+                        MetricNamespace: 'NHomeZero',
+                        MetricName: 'Heartbeat',
+                        MetricUnit: 'None',
+                        MetricValue: '${heartbeat}',
+                    },
+                }],
             },
         });
     });
-});
 
-describe('EventBridge', () => {
-    test('creates schedule rule with 5-minute cron', () => {
-        template.hasResourceProperties('AWS::Events::Rule', {
-            ScheduleExpression: 'cron(*/5 * * * ? *)',
-        });
+    test('nothing polls: the only schedule is the end of the quiet time', () => {
+        template.resourceCountIs('AWS::Events::Rule', 1);
+        template.resourceCountIs('AWS::CloudWatch::Dashboard', 0);
     });
 });
 
@@ -141,7 +130,7 @@ describe('Quiet time', () => {
 });
 
 describe('SNS Topics', () => {
-    test('creates 4 SNS topics (alarm, formatted, ok-action, low-sev)', () => {
+    test('creates 4 SNS topics (alarm, formatted, ok-action, power-on)', () => {
         template.resourceCountIs('AWS::SNS::Topic', 4);
     });
 
@@ -184,120 +173,45 @@ describe('SNS Topics', () => {
 });
 
 describe('CloudWatch Alarms', () => {
-    test('creates heartbeat missing alarm', () => {
-        template.hasResourceProperties('AWS::CloudWatch::Alarm', {
-            Namespace: 'NHomeZero',
-            MetricName: 'Heartbeat',
-            TreatMissingData: 'breaching',
-            Period: 900,
-            Statistic: 'Maximum',
-        });
-    });
-
-    test('creates temperature alarms for both meters', () => {
-        const allAlarms = template.findResources('AWS::CloudWatch::Alarm');
-        const tempAlarms = Object.entries(allAlarms).filter(([key]) =>
-            key.includes('Temperature')
-        );
-        // 4 absolute (2 high + 2 low) + 4 diff (2 high + 2 low) = 8
-        expect(tempAlarms.length).toBe(8);
-
-        // Verify absolute alarms use Temperature metric
-        const absAlarms = tempAlarms.filter(([key]) => !key.includes('Diff'));
-        expect(absAlarms.length).toBe(4);
-        for (const [, resource] of absAlarms) {
-            const props = resource.Properties as Record<string, unknown>;
-            expect(props.MetricName).toBe('Temperature');
-        }
-
-        // Verify diff alarms use TemperatureDiff metric
-        const diffAlarms = tempAlarms.filter(([key]) => key.includes('Diff'));
-        expect(diffAlarms.length).toBe(4);
-        for (const [, resource] of diffAlarms) {
-            const props = resource.Properties as Record<string, unknown>;
-            expect(props.MetricName).toBe('TemperatureDiff');
-        }
-    });
-
-    test('creates humidity alarms for both meters', () => {
-        const alarms = template.findResources('AWS::CloudWatch::Alarm', {
+    const topicOf = (id: RegExp) => Object.keys(template.findResources('AWS::SNS::Topic')).find((key) => id.test(key));
+    const alarm = (periods: number) => {
+        const found = Object.values(template.findResources('AWS::CloudWatch::Alarm', {
             Properties: {
-                MetricName: 'Humidity',
                 Namespace: 'NHomeZero',
+                MetricName: 'Heartbeat',
+                TreatMissingData: 'breaching',
+                ComparisonOperator: 'LessThanOrEqualToThreshold',
+                Threshold: 0,
+                Period: 900,
+                Statistic: 'Maximum',
+                ActionsEnabled: true,
+                EvaluationPeriods: periods,
+                DatapointsToAlarm: periods,
             },
-        });
-        expect(Object.keys(alarms).length).toBe(2);
+        }));
+        expect(found.length).toBe(1);
+        return found[0].Properties;
+    };
+
+    test('there are only the two heartbeat alarms', () => {
+        template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
     });
 
-    test('creates battery alarms for both meters', () => {
-        const alarms = template.findResources('AWS::CloudWatch::Alarm', {
-            Properties: {
-                MetricName: 'Battery',
-                Namespace: 'NHomeZero',
-            },
-        });
-        expect(Object.keys(alarms).length).toBe(2);
+    test('the first bad period turns the Pi on and pages nobody', () => {
+        const { AlarmActions, OKActions } = alarm(1);
+        expect(AlarmActions).toEqual([{ Ref: topicOf(/^NPiPowerOnTopic/) }]);
+        expect(OKActions).toBeUndefined();
+        const subscribers = Object.values(template.findResources('AWS::SNS::Subscription', {
+            Properties: { TopicArn: { Ref: topicOf(/^NPiPowerOnTopic/) } },
+        }));
+        expect(subscribers.length).toBe(1);
+        expect(JSON.stringify(subscribers[0].Properties.Endpoint)).toContain('NPiPlugOnLambda');
     });
 
-    test('creates cooler frozen alarm', () => {
-        const alarms = template.findResources('AWS::CloudWatch::Alarm', {
-            Properties: {
-                MetricName: 'CoolerFrozen',
-                Namespace: 'NHomeZero',
-            },
-        });
-        expect(Object.keys(alarms).length).toBe(1);
-    });
-
-    test('creates Pi and Fan switch/power alarms', () => {
-        const switchAlarms = template.findResources('AWS::CloudWatch::Alarm', {
-            Properties: {
-                MetricName: 'Switch',
-                Namespace: 'NHomeZero',
-            },
-        });
-        // N.Pi high sev + N.Pi low sev + N.Fan turned off = 3
-        expect(Object.keys(switchAlarms).length).toBe(3);
-
-        const powerAlarms = template.findResources('AWS::CloudWatch::Alarm', {
-            Properties: {
-                MetricName: 'Power',
-                Namespace: 'NHomeZero',
-            },
-        });
-        expect(Object.keys(powerAlarms).length).toBe(1);
-    });
-
-    test('all alarms have actions enabled', () => {
-        const alarms = template.findResources('AWS::CloudWatch::Alarm');
-        for (const [, resource] of Object.entries(alarms)) {
-            const props = resource.Properties as Record<string, unknown>;
-            expect(props.ActionsEnabled).toBe(true);
-        }
-    });
-
-    test('high-severity alarms have OK actions for email recovery notifications', () => {
-        const alarms = template.findResources('AWS::CloudWatch::Alarm');
-        // All alarms in the main alarms list should have OKActions
-        let alarmsWithOkActions = 0;
-        for (const [, resource] of Object.entries(alarms)) {
-            const props = resource.Properties as Record<string, unknown>;
-            if (Array.isArray(props.OKActions) && (props.OKActions as unknown[]).length > 0) {
-                alarmsWithOkActions++;
-            }
-        }
-        // 17 high-severity alarms have OK actions (all except the low-sev Pi alarm)
-        expect(alarmsWithOkActions).toBe(17);
-    });
-});
-
-describe('Dashboard', () => {
-    test('creates a CloudWatch dashboard', () => {
-        template.resourceCountIs('AWS::CloudWatch::Dashboard', 1);
-
-        template.hasResourceProperties('AWS::CloudWatch::Dashboard', {
-            DashboardName: 'NHome-Nepenthes',
-        });
+    test('three bad periods page, and recovery is mailed', () => {
+        const { AlarmActions, OKActions } = alarm(3);
+        expect(AlarmActions).toEqual([{ Ref: topicOf(/^NAlarmTopic/) }]);
+        expect(OKActions).toEqual([{ Ref: topicOf(/^NOkActionTopic/) }]);
     });
 });
 

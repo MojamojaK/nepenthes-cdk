@@ -39,10 +39,8 @@ function createLambdaRole(scope: Construct, id: string, logGroup: logs.LogGroup)
 
 export class LambdaFunctions {
 
-    public nepenthesLogPullerFunction: lambda.Function;
     public nepenthesPushoverFunction: lambda.Function;
     public nepenthesAlarmEmailFormatterFunction: lambda.Function;
-    public nepenthesOnlinePlugStatusFunction: lambda.Function;
     public nepenthesPiPlugOnFunction: lambda.Function;
 
     constructor(scope: Construct) {
@@ -74,24 +72,6 @@ export class LambdaFunctions {
                 outputType: BundlingOutput.NOT_ARCHIVED,
                 local: localBundling,
             },
-        });
-
-        const logPullerLogGroup = new logs.LogGroup(scope, 'NLogPullerLogGroup', {
-            retention: logs.RetentionDays.TWO_MONTHS,
-            removalPolicy: RemovalPolicy.DESTROY,
-        });
-        this.nepenthesLogPullerFunction = new lambda.Function(scope, 'NLogPullerAssetLambda', {
-            runtime: lambda.Runtime.PYTHON_3_15,
-            architecture: lambda.Architecture.ARM_64,
-            handler: 'nepenthes_log_puller.lambda_handler',
-            code: lambdaCode,
-            timeout: Duration.seconds(7),
-            environment: {
-                "METRIC_NAMESPACE": CONSTANTS.METRIC_NAMESPACE
-            },
-            logGroup: logPullerLogGroup,
-            role: createLambdaRole(scope, 'NLogPullerRole', logPullerLogGroup),
-            retryAttempts: 0,
         });
 
         const pushoverLogGroup = new logs.LogGroup(scope, 'NPushoverLogGroup', {
@@ -127,26 +107,6 @@ export class LambdaFunctions {
             logGroup: emailFormatterLogGroup,
             role: createLambdaRole(scope, 'NAlarmEmailFormatterRole', emailFormatterLogGroup),
             retryAttempts: 1,
-        });
-
-        const onlinePlugStatusLogGroup = new logs.LogGroup(scope, 'NOnlinePlugStatusLogGroup', {
-            retention: logs.RetentionDays.TWO_MONTHS,
-            removalPolicy: RemovalPolicy.DESTROY,
-        });
-        this.nepenthesOnlinePlugStatusFunction = new lambda.Function(scope, "NOnlinePlugStatusLambda", {
-            runtime: lambda.Runtime.PYTHON_3_15,
-            architecture: lambda.Architecture.ARM_64,
-            handler: 'nepenthes_online_plug_status.lambda_handler',
-            code: lambdaCode,
-            timeout: Duration.seconds(10),
-            environment: {
-                "SB_TOKEN": CONSTANTS.SB_TOKEN,
-                "SB_SECRET_KEY": CONSTANTS.SB_SECRET_KEY,
-                "METRIC_NAMESPACE": CONSTANTS.METRIC_NAMESPACE,
-            },
-            logGroup: onlinePlugStatusLogGroup,
-            role: createLambdaRole(scope, 'NOnlinePlugStatusRole', onlinePlugStatusLogGroup),
-            retryAttempts: 0,
         });
 
         const piPlugOnLogGroup = new logs.LogGroup(scope, 'NPiPlugOnLogGroup', {
