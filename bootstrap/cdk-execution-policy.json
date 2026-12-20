@@ -1,0 +1,114 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StackLambdas",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:PublishVersion",
+        "lambda:GetFunctionCodeSigningConfig", "lambda:GetFunctionRecursionConfig", "lambda:GetFunctionScalingConfig",
+        "lambda:GetRuntimeManagementConfig", "lambda:PutRuntimeManagementConfig", "lambda:PutFunctionRecursionConfig",
+        "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency",
+        "lambda:GetFunctionEventInvokeConfig", "lambda:PutFunctionEventInvokeConfig",
+        "lambda:UpdateFunctionEventInvokeConfig", "lambda:DeleteFunctionEventInvokeConfig",
+        "lambda:AddPermission", "lambda:RemovePermission", "lambda:GetPolicy",
+        "lambda:ListTags", "lambda:TagResource", "lambda:UntagResource"
+      ],
+      "Resource": "arn:aws:lambda:us-west-2:*:function:NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "StackTopics",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
+        "sns:GetDataProtectionPolicy", "sns:Subscribe", "sns:ListSubscriptionsByTopic",
+        "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource"
+      ],
+      "Resource": "arn:aws:sns:us-west-2:*:NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "StackAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms",
+        "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"
+      ],
+      "Resource": "arn:aws:cloudwatch:us-west-2:*:alarm:NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "StackLogGroups",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy",
+        "logs:GetDataProtectionPolicy",
+        "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource"
+      ],
+      "Resource": "arn:aws:logs:us-west-2:*:log-group:NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "StackScheduleRule",
+      "Effect": "Allow",
+      "Action": [
+        "events:PutRule", "events:DeleteRule", "events:DescribeRule", "events:EnableRule", "events:DisableRule",
+        "events:PutTargets", "events:RemoveTargets", "events:ListTargetsByRule",
+        "events:ListTagsForResource", "events:TagResource", "events:UntagResource"
+      ],
+      "Resource": "arn:aws:events:us-west-2:*:rule/NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "StackIotRule",
+      "Effect": "Allow",
+      "Action": [
+        "iot:CreateTopicRule", "iot:GetTopicRule", "iot:ReplaceTopicRule", "iot:DeleteTopicRule",
+        "iot:EnableTopicRule", "iot:DisableTopicRule",
+        "iot:ListTagsForResource", "iot:TagResource", "iot:UntagResource"
+      ],
+      "Resource": "arn:aws:iot:us-west-2:*:rule/NHeartbeatRule*"
+    },
+    {
+      "Sid": "StackRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateRole", "iam:UpdateRoleDescription",
+        "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole"
+      ],
+      "Resource": "arn:aws:iam::*:role/NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "PassStackRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::*:role/NepenthesCDKStack-*",
+      "Condition": {
+        "StringEquals": { "iam:PassedToService": ["lambda.amazonaws.com", "iot.amazonaws.com"] }
+      }
+    },
+    {
+      "Sid": "ReadLambdaAsset",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::cdk-hnb659fds-assets-*-us-west-2/*"
+    },
+    {
+      "Sid": "ReadTemplateParameters",
+      "Effect": "Allow",
+      "Action": ["ssm:GetParameter", "ssm:GetParameters"],
+      "Resource": [
+        "arn:aws:ssm:us-west-2:*:parameter/nepenthes/alarm-email",
+        "arn:aws:ssm:us-west-2:*:parameter/cdk-bootstrap/hnb659fds/version"
+      ]
+    },
+    {
+      "Sid": "ActionsWithoutUsefulResourceScope",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:DescribeAlarms", "logs:DescribeLogGroups", "logs:DescribeResourcePolicies", "logs:DescribeIndexPolicies",
+        "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes", "sns:Unsubscribe"
+      ],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-west-2" } }
+    }
+  ]
+}
