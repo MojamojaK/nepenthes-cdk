@@ -56,9 +56,17 @@ Shared Lambda modules: `alarm_formatter` (readable titles and bodies from alarm 
 
 4. **Bootstrap CDK** (first time only)
 
+   CloudFormation deploys with the policy in `bootstrap/cdk-execution-policy.json` instead of CDK's default,
+   `AdministratorAccess`. Create it, then bootstrap with it (the toolkit stack is `TestToolkitStack`, see `cdk.json`):
+
    ```sh
-   npx cdk bootstrap
+   aws iam create-policy --policy-name NepenthesCdkExecution \
+     --policy-document file://bootstrap/cdk-execution-policy.json
+   npx cdk bootstrap aws://<account-id>/us-west-2 --toolkit-stack-name TestToolkitStack \
+     --cloudformation-execution-policies arn:aws:iam::<account-id>:policy/NepenthesCdkExecution
    ```
+
+   A stack change that adds a new kind of resource needs its permissions added to that policy first, or the deploy fails.
 
 ## Build
 
