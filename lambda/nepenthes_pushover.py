@@ -21,7 +21,10 @@ LOUD = {
     "expire": 900, # 15min
     "sound": "Narita",
 }
+NORMAL = {"priority": 0} # Sound once, nothing to acknowledge
 SILENT = {"priority": -1} # Shown without sound or vibration
+
+MAX_MESSAGE = 1024 # Pushover refuses longer ones; the email has everything
 
 cloud_watch = boto3.client("cloudwatch")
 
@@ -31,6 +34,11 @@ def lambda_handler(event, _):
         return _ring_for_alarms_still_on()
 
     record = event.get("Records", [{}])[0]
+    notices = _security_notices(record)
+    if notices:
+        lines = [f"{n.get('kind')}: {n.get('detail')}\n{n.get('at')}" for n in notices]
+        return _send(f"Pi security: {len(notices)} notice(s)", "\n\n".join(lines)[:MAX_MESSAGE], SILENT if is_quiet(now_jst()) else NORMAL)
+
     formatted = format_alarm(record)
 
     # Skip sending Pushover for OK (recovery) state transitions
@@ -39,6 +47,14 @@ def lambda_handler(event, _):
         return {"statusCode": 200, "body": "skipped OK state"}
 
     return _send(formatted["title"], formatted["body"], SILENT if is_quiet(now_jst()) else LOUD)
+
+
+def _security_notices(record):
+    """The Pi's own notices, which an IoT rule puts on NSecurityTopic; empty for an alarm."""
+    try:
+        return json.loads(record["Sns"]["Message"]).get("security_alert") or []
+    except (KeyError, ValueError, AttributeError):
+        return []
 
 
 def _ring_for_alarms_still_on():

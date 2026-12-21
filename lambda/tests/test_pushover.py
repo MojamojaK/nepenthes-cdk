@@ -5,7 +5,7 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from nepenthes_pushover import lambda_handler
+from nepenthes_pushover import _security_notices, lambda_handler
 from quiet_hours import JST
 
 
@@ -140,3 +140,29 @@ class TestQuietTimeEnded:
         ])
         post.assert_not_called()
         assert result["body"] == "no alarms left from the quiet time"
+
+
+class TestSecurityNotices:
+    NOTICE = {"at": "2026-12-22T01:00:00+09:00", "kind": "ssh.new_login", "detail": "me from 10.0.0.2"}
+
+    def _post(self, notices):
+        event = {"Records": [{"Sns": {"Message": json.dumps({"security_alert": notices})}}]}
+        with patch("nepenthes_pushover.requests.post", return_value=MagicMock(status_code=200, text="{}")) as post:
+            lambda_handler(event, None)
+        return post.call_args.kwargs["data"]
+
+    def test_rings_once_by_day(self):
+        data = self._post([self.NOTICE])
+        assert data["priority"] == 0
+        assert "ssh.new_login: me from 10.0.0.2" in data["message"]
+
+    def test_is_silent_at_night(self, clock):
+        clock.return_value = _jst(3)
+        assert self._post([self.NOTICE])["priority"] == -1
+
+    def test_many_notices_fit_pushovers_limit(self):
+        assert len(self._post([self.NOTICE] * 50)["message"]) == 1024
+
+    @pytest.mark.parametrize("message", ["[]", "not json", "{}"])
+    def test_anything_else_is_not_a_notice(self, message):
+        assert _security_notices({"Sns": {"Message": message}}) == []

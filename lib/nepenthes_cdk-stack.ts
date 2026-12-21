@@ -91,6 +91,44 @@ export class NepenthesCDKStack extends cdk.Stack {
     lambdaFunctions.nepenthesAlarmEmailFormatterFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
     alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesAlarmEmailFormatterFunction));
 
+    // Security notices from the Pi (sb-nepenthes-environment, helpers/security_alerts.py): logins, sudo, new code.
+    // Alerts are mailed straight from the rule, through no function, and also go to the phone. Every notice is kept
+    // here, where an intruder on the Pi can't erase it.
+    const securityTopic = new cdk.aws_sns.Topic(this, "NSecurityTopic", { enforceSSL: true });
+    securityTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(pushoverFunction));
+    const securityLog = new cdk.aws_logs.LogGroup(this, "NSecurityLog", {
+      retention: cdk.aws_logs.RetentionDays.ONE_YEAR,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    const securityRuleRole = new cdk.aws_iam.Role(this, "NSecurityRuleRole", {
+      assumedBy: new cdk.aws_iam.ServicePrincipal("iot.amazonaws.com"),
+    });
+    securityRuleRole.addToPolicy(new cdk.aws_iam.PolicyStatement({
+      actions: ['sns:Publish'],
+      resources: [securityTopic.topicArn, formattedAlarmSNSTopic.topicArn],
+    }));
+    securityLog.grant(securityRuleRole, 'logs:CreateLogStream', 'logs:DescribeLogStreams', 'logs:PutLogEvents');
+    const toSecurityLog = { cloudwatchLogs: { logGroupName: securityLog.logGroupName, roleArn: securityRuleRole.roleArn } };
+    const securityRule = (id: string, description: string, where: string, actions: cdk.aws_iot.CfnTopicRule.ActionProperty[]) => {
+      const rule = new cdk.aws_iot.CfnTopicRule(this, id, {
+        topicRulePayload: {
+          description,
+          actions,
+          errorAction: toSecurityLog,
+          ruleDisabled: false,
+          sql: `SELECT * FROM 'log/nepenthes/nhome' WHERE ${where}`,
+          awsIotSqlVersion: "2016-03-23",
+        }
+      });
+      rule.node.addDependency(securityRuleRole);
+    };
+    securityRule("NSecurityAlertRule", "Tells the owner about security notices from the Pi", "isUndefined(security_alert) = false",
+      [formattedAlarmSNSTopic, securityTopic].map((topic) => ({
+        sns: { targetArn: topic.topicArn, roleArn: securityRuleRole.roleArn, messageFormat: 'RAW' },
+      })));
+    securityRule("NSecurityLogRule", "Keeps every security notice from the Pi",
+      "isUndefined(security_alert) = false OR isUndefined(security_log) = false", [toSecurityLog]);
+
     // Send recovery (OK) notifications via email only (not Pushover)
     const okActionSNSTopic = new cdk.aws_sns.Topic(this, "NOkActionTopic", { enforceSSL: true });
     okActionSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesAlarmEmailFormatterFunction));
