@@ -64,7 +64,7 @@
         "iot:EnableTopicRule", "iot:DisableTopicRule",
         "iot:ListTagsForResource", "iot:TagResource", "iot:UntagResource"
       ],
-      "Resource": "arn:aws:iot:us-west-2:*:rule/NHeartbeatRule*"
+      "Resource": ["arn:aws:iot:us-west-2:*:rule/NHeartbeatRule*", "arn:aws:iot:us-west-2:*:rule/NSecurity*"]
     },
     {
       "Sid": "StackRoles",

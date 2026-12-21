@@ -130,8 +130,8 @@ describe('Lambda bundling without Docker', () => {
 });
 
 describe('Log Groups', () => {
-    test('creates 3 log groups with 60-day retention', () => {
-        template.resourceCountIs('AWS::Logs::LogGroup', 3);
+    test('creates 3 log groups with 60-day retention, and the security log', () => {
+        template.resourceCountIs('AWS::Logs::LogGroup', 4);
 
         template.hasResourceProperties('AWS::Logs::LogGroup', {
             RetentionInDays: 60,
@@ -141,7 +141,7 @@ describe('Log Groups', () => {
 
 describe('IoT Rule', () => {
     test('writes only the heartbeat metric, as a fixed 1 for good heartbeats', () => {
-        template.resourceCountIs('AWS::IoT::TopicRule', 1);
+        template.resourceCountIs('AWS::IoT::TopicRule', 3);
         template.hasResourceProperties('AWS::IoT::TopicRule', {
             TopicRulePayload: {
                 Sql: "SELECT should_heartbeat FROM 'log/nepenthes/nhome' WHERE should_heartbeat = true",
@@ -161,6 +161,38 @@ describe('IoT Rule', () => {
     test('nothing polls: the only schedule is the end of the quiet time', () => {
         template.resourceCountIs('AWS::Events::Rule', 1);
         template.resourceCountIs('AWS::CloudWatch::Dashboard', 0);
+    });
+});
+
+describe('Security notices from the Pi', () => {
+    const rule = (id: RegExp) => {
+        const [key, found] = Object.entries(template.findResources('AWS::IoT::TopicRule')).find(([k]) => id.test(k))!;
+        return { key, payload: found.Properties.TopicRulePayload };
+    };
+    const topic = (id: RegExp) => ({ Ref: Object.keys(template.findResources('AWS::SNS::Topic')).find((k) => id.test(k)) });
+
+    test('alerts are mailed without any function, and go to the phone', () => {
+        const { payload } = rule(/^NSecurityAlertRule/);
+        expect(payload.Sql).toBe("SELECT * FROM 'log/nepenthes/nhome' WHERE isUndefined(security_alert) = false");
+        expect(payload.Actions.map((a: any) => a.Sns.TargetArn)).toEqual([topic(/^NFormattedAlarmTopic/), topic(/^NSecurityTopic/)]);
+        const subscribers = Object.values(template.findResources('AWS::SNS::Subscription', { Properties: { TopicArn: topic(/^NSecurityTopic/) } }));
+        expect(JSON.stringify(subscribers.map((s) => s.Properties.Endpoint))).toContain('NPushoverAssetLambda');
+    });
+
+    test('every notice is kept for a year, also after the stack is gone', () => {
+        const { payload } = rule(/^NSecurityLogRule/);
+        expect(payload.Sql).toContain('isUndefined(security_alert) = false OR isUndefined(security_log) = false');
+        expect(payload.Actions).toHaveLength(1);
+        const group = payload.Actions[0].CloudwatchLogs.LogGroupName.Ref;
+        expect(template.findResources('AWS::Logs::LogGroup')[group]).toMatchObject({ DeletionPolicy: 'Retain', Properties: { RetentionInDays: 365 } });
+    });
+
+    test('the deploy role may manage every IoT rule', () => {
+        const policy = JSON.parse(readFileSync(path.join(__dirname, '../bootstrap/cdk-execution-policy.json'), 'utf8'));
+        const allowed = policy.Statement.find((s: any) => s.Sid === 'StackIotRule').Resource.map((r: string) => r.split('rule/')[1].replace('*', ''));
+        for (const key of Object.keys(template.findResources('AWS::IoT::TopicRule'))) {
+            expect(allowed.some((prefix: string) => key.startsWith(prefix))).toBe(true);
+        }
     });
 });
 
@@ -185,8 +217,8 @@ describe('Quiet time', () => {
 });
 
 describe('SNS Topics', () => {
-    test('creates 4 SNS topics (alarm, formatted, ok-action, power-on)', () => {
-        template.resourceCountIs('AWS::SNS::Topic', 4);
+    test('creates 5 SNS topics (alarm, formatted, ok-action, power-on, security)', () => {
+        template.resourceCountIs('AWS::SNS::Topic', 5);
     });
 
     test('has email subscription on formatted alarm topic', () => {

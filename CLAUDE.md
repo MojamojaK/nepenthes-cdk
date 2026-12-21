@@ -20,6 +20,8 @@ Pi --MQTT--> IoT rule --> Heartbeat metric
 
 Any of the 3 Lambdas fails --> its error alarm --> NFormattedAlarmTopic --> Email (no Lambda in between)
 
+Pi --MQTT--> NSecurityAlertRule --> NFormattedAlarmTopic --> Email, and NSecurityTopic --> Pushover Lambda. NSecurityLogRule keeps every notice in the NSecurityLog log group for a year. (Logins, sudo use and new code on the Pi: `helpers/security_alerts.py` in sb-nepenthes-environment.)
+
 The rule writes a heartbeat of 1 when every plug and at least one meter answer the Pi, and otherwise nothing. The alarms count a period without one as bad.
 
 ## Build & Test
@@ -59,7 +61,7 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 
 | Function | Trigger | Purpose |
 |---|---|---|
-| `nepenthes_pushover` | SNS (NAlarmTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on. Fails if Pushover refuses the message |
+| `nepenthes_pushover` | SNS (NAlarmTopic, NSecurityTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on. Fails if Pushover refuses the message |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
 | `nepenthes_pi_plug_on` | SNS (NPiPowerOnTopic) | Turns the Pi's plug ("N. Pi") on through the SwitchBot API |
 
