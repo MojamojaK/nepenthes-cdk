@@ -53,7 +53,9 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 - `lib/nepenthes-alarms.ts` - The 2 heartbeat alarms
 - `lambda/` - Python Lambda source code and tests
 - `test/` - CDK unit tests (Jest)
-- `.github/workflows/deploy.yml` - CI/CD: test then deploy on push to main
+- `deploy/` - The one npm package the deploy job installs
+- `bootstrap/` - Copies of the CloudFormation execution policy and the roles' permissions boundary; the real ones are in `aws-infra`
+- `.github/workflows/deploy.yml` - CI/CD: test, build, then deploy on push to main
 
 ## Lambda Functions
 
@@ -128,7 +130,8 @@ The Pushover Lambda expects an SNS-wrapped CloudWatch alarm event. Example test 
 
 GitHub Actions workflow (`.github/workflows/deploy.yml`):
 1. **Test job**: Build + Jest CDK tests + pytest Lambda tests (both require 100% coverage)
-2. **Deploy job**: AWS OIDC auth, `cdk diff`, `cdk deploy`
+2. **Build job**: `cdk synth`, which installs everything and has no access to AWS
+3. **Deploy job**: installs only the CDK command (`deploy/package.json`, same version as the root one), signs in to AWS with OIDC, then `cdk diff` and `cdk deploy` of what the build job made
 
 Triggers on push to `main` only. GitHub Actions logs require admin repo access to download via API.
 
@@ -139,5 +142,6 @@ Triggers on push to `main` only. GitHub Actions logs require admin repo access t
 - All Lambdas share a single code asset from the `lambda/` directory
 - Use `logging` module (not `print()`) in Lambda code
 - Dependencies bundled at deploy time (no Lambda layers) from `lambda/requirements.txt`, pinned with hashes. After changing `uv.lock`, run in `lambda/`: `uv export --frozen --no-dev --no-emit-project --no-annotate -o requirements.txt` (a test checks that they match)
+- Every role gets the `NepenthesStackBoundary` permissions boundary. A new permission must be in it (`aws-infra`) before a role can use it
 - cdk-nag (AWS Solutions) enforced — suppression requires explicit reason
 - Commit messages: imperative mood, concise single-line summary of the change

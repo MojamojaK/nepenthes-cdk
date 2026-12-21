@@ -64,17 +64,28 @@
         "iot:EnableTopicRule", "iot:DisableTopicRule",
         "iot:ListTagsForResource", "iot:TagResource", "iot:UntagResource"
       ],
-      "Resource": "arn:aws:iot:us-west-2:*:rule/NHeartbeatRule*"
+      "Resource": ["arn:aws:iot:us-west-2:*:rule/NHeartbeatRule*", "arn:aws:iot:us-west-2:*:rule/NSecurity*"]
     },
     {
       "Sid": "StackRoles",
       "Effect": "Allow",
       "Action": [
-        "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateRole", "iam:UpdateRoleDescription",
-        "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy",
+        "iam:DeleteRole", "iam:GetRole", "iam:UpdateRoleDescription", "iam:GetRolePolicy", "iam:DeleteRolePolicy",
         "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole"
       ],
       "Resource": "arn:aws:iam::*:role/NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "ChangeStackRolesWithinBoundary",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy",
+        "iam:PutRolePermissionsBoundary"
+      ],
+      "Resource": "arn:aws:iam::*:role/NepenthesCDKStack-*",
+      "Condition": {
+        "StringLike": { "iam:PermissionsBoundary": "arn:aws:iam::*:policy/NepenthesStackBoundary" }
+      }
     },
     {
       "Sid": "PassStackRoles",

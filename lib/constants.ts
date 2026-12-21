@@ -14,3 +14,6 @@ export const METRIC_NAME_HEARTBEAT = "Heartbeat";
 // Pushover makes no sound from QUIET_START_HOUR until QUIET_END_HOUR the next morning (Japan time, whole hours)
 export const QUIET_START_HOUR = 23;
 export const QUIET_END_HOUR = 10;
+
+// The permissions boundary every role in the stack must have; managed in aws-infra
+export const ROLE_BOUNDARY_POLICY = "NepenthesStackBoundary";

@@ -57,16 +57,20 @@ Shared Lambda modules: `alarm_formatter` (readable titles and bodies from alarm 
 4. **Bootstrap CDK** (first time only)
 
    CloudFormation deploys with the policy in `bootstrap/cdk-execution-policy.json` instead of CDK's default,
-   `AdministratorAccess`. Create it, then bootstrap with it (the toolkit stack is `TestToolkitStack`, see `cdk.json`):
+   `AdministratorAccess`, and every role in the stack has the permissions boundary in `bootstrap/stack-boundary.json`.
+   Both are copies: the `aws-infra` repo manages the real ones, so change them there first. In a new account, create them, then bootstrap with it (the toolkit stack is `TestToolkitStack`, see `cdk.json`):
 
    ```sh
    aws iam create-policy --policy-name NepenthesCdkExecution \
      --policy-document file://bootstrap/cdk-execution-policy.json
+   aws iam create-policy --policy-name NepenthesStackBoundary \
+     --policy-document file://bootstrap/stack-boundary.json
    npx cdk bootstrap aws://<account-id>/us-west-2 --toolkit-stack-name TestToolkitStack \
      --cloudformation-execution-policies arn:aws:iam::<account-id>:policy/NepenthesCdkExecution
    ```
 
    A stack change that adds a new kind of resource needs its permissions added to that policy first, or the deploy fails.
+   A role that needs a new permission needs it in the boundary too, or the function is refused when it runs.
 
 ## Build
 
@@ -107,8 +111,8 @@ Pushes to `main` trigger a GitHub Actions workflow that:
 3. Builds the TypeScript
 4. Runs CDK tests (Jest) with coverage
 5. Runs Python tests (pytest) with coverage
-6. Authenticates to AWS via OIDC
-7. Runs `cdk diff` and `cdk deploy`
+6. Makes the template and the Lambda package (`cdk synth`), without access to AWS
+7. In a separate job that installs only the CDK command, signs in to AWS via OIDC and runs `cdk diff` and `cdk deploy`
 
 Tests must pass before deployment proceeds.
 
