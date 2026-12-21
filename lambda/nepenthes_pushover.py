@@ -10,6 +10,7 @@ from quiet_hours import JST, is_quiet, last_quiet_window, now_jst
 from secrets_store import get_secret
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)  # Lambda shows only warnings and errors by default
 
 API_URL = "https://api.pushover.net/1/messages.json"
 
@@ -26,8 +27,6 @@ cloud_watch = boto3.client("cloudwatch")
 
 
 def lambda_handler(event, _):
-    logger.info("Event: %s", event)
-
     if event.get("quiet_time_ended"):
         return _ring_for_alarms_still_on()
 
@@ -77,6 +76,11 @@ def _send(title, message, urgency):
         **urgency,
     }
     response = requests.post(API_URL, headers=headers, data=data, timeout=10)
+    # Only the status: the request holds the token and the user key
+    logger.info("Pushover answered %s", response.status_code)
+    if not 200 <= response.status_code < 300:
+        # Fails the function, so Lambda tries once more and NPushoverErrorAlarm sends an email
+        raise RuntimeError(f"Pushover refused the message: HTTP {response.status_code}")
     try:
         body = json.loads(response.text)
     except json.JSONDecodeError:

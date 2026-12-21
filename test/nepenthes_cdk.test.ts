@@ -1,5 +1,5 @@
 import * as childProcess from 'child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import * as cdk from 'aws-cdk-lib';
@@ -116,6 +116,9 @@ describe('Lambda bundling without Docker', () => {
         });
         expect(tryBundle(outputDir)).toBe(true);
         expect(execSync.mock.calls.map(([command]) => command.split(' ')[0])).toEqual(['pip', 'pip3']);
+        for (const [command] of execSync.mock.calls) {
+            expect(command).toMatch(/install --require-hashes --only-binary :all: -r ".*lambda\/requirements\.txt" -t /);
+        }
         expect(readdirSync(outputDir)).toContain('nepenthes_pi_plug_on.py');
     });
 
@@ -204,7 +207,7 @@ describe('SNS Topics', () => {
                 actionTopics.add(action.Ref);
             }
         }
-        expect(actionTopics.size).toBe(3);
+        expect(actionTopics.size).toBe(4);
 
         const policies = Object.values(template.findResources('AWS::SNS::TopicPolicy'));
         for (const topic of actionTopics) {
@@ -248,8 +251,30 @@ describe('CloudWatch Alarms', () => {
         return found[0].Properties;
     };
 
-    test('there are only the two heartbeat alarms', () => {
-        template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    test('there are only the two heartbeat alarms and one error alarm per function', () => {
+        template.resourceCountIs('AWS::CloudWatch::Alarm', 5);
+    });
+
+    test.each(['NPushoverAssetLambda', 'NAlarmEmailFormatterLambda', 'NPiPlugOnLambda'])('an error in %s is mailed without any function', (id) => {
+        const functionId = Object.keys(template.findResources('AWS::Lambda::Function')).find((key) => key.startsWith(id));
+        const found = Object.values(template.findResources('AWS::CloudWatch::Alarm', {
+            Properties: {
+                Namespace: 'AWS/Lambda',
+                MetricName: 'Errors',
+                Dimensions: [{ Name: 'FunctionName', Value: { Ref: functionId } }],
+                Statistic: 'Sum',
+                Period: 300,
+                EvaluationPeriods: 1,
+                Threshold: 1,
+                ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+                TreatMissingData: 'notBreaching',
+            },
+        }));
+        expect(found.length).toBe(1);
+        const topic = topicOf(/^NFormattedAlarmTopic/);
+        expect(found[0].Properties.AlarmActions).toEqual([{ Ref: topic }]);
+        const subscribers = Object.values(template.findResources('AWS::SNS::Subscription', { Properties: { TopicArn: { Ref: topic } } }));
+        expect(subscribers.map((s) => s.Properties.Protocol)).toEqual(['email']);
     });
 
     test('the first bad period turns the Pi on and pages nobody', () => {
@@ -267,6 +292,14 @@ describe('CloudWatch Alarms', () => {
         const { AlarmActions, OKActions } = alarm(3);
         expect(AlarmActions).toEqual([{ Ref: topicOf(/^NAlarmTopic/) }]);
         expect(OKActions).toEqual([{ Ref: topicOf(/^NOkActionTopic/) }]);
+    });
+});
+
+describe('Deploy workflow', () => {
+    test('only the deploy job can sign in to AWS', () => {
+        const workflow = readFileSync(path.join(__dirname, '../.github/workflows/deploy.yml'), 'utf8');
+        expect(workflow.match(/id-token: write/g)).toHaveLength(1);
+        expect(workflow.split(/^  deploy:$/m)[1]).toContain('id-token: write');
     });
 });
 
