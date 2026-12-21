@@ -1,12 +1,17 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { LambdaFunctions } from './lambda-functions';
-import { METRIC_NAME_HEARTBEAT, METRIC_NAMESPACE, PARAM_ALARM_EMAIL, QUIET_END_HOUR } from './constants';
+import { METRIC_NAME_HEARTBEAT, METRIC_NAMESPACE, PARAM_ALARM_EMAIL, QUIET_END_HOUR, ROLE_BOUNDARY_POLICY } from './constants';
 import { NepenthesAlarms } from './nepenthes-alarms';
 
 export class NepenthesCDKStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+
+    // The most any role here can do, whatever its own policy says. The policy is in aws-infra
+    // (policies/nepenthes-stack-boundary.json): a role that needs something new needs it added there first.
+    cdk.aws_iam.PermissionsBoundary.of(this).apply(
+      cdk.aws_iam.ManagedPolicy.fromManagedPolicyName(this, "NStackBoundary", ROLE_BOUNDARY_POLICY));
 
     // Create a Lambda function with code from the "src/lambda" directory
     const lambdaFunctions = new LambdaFunctions(this);

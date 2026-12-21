@@ -1,0 +1,9 @@
+{
+  "name": "nepenthes-deploy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The only npm package installed in the job that signs in to AWS",
+  "dependencies": {
+    "aws-cdk": "2.1146.1"
+  }
+}

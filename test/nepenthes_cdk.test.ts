@@ -36,6 +36,16 @@ describe('Secrets', () => {
     });
 });
 
+describe('IAM roles', () => {
+    test('every role has the permissions boundary', () => {
+        const roles = Object.values(template.findResources('AWS::IAM::Role'));
+        expect(roles.length).toBeGreaterThan(0);
+        for (const role of roles) {
+            expect(JSON.stringify(role.Properties.PermissionsBoundary)).toContain(':policy/NepenthesStackBoundary');
+        }
+    });
+});
+
 describe('Lambda Functions', () => {
     test('creates 3 Lambda functions with Python 3.15 runtime', () => {
         template.resourceCountIs('AWS::Lambda::Function', 3);
@@ -300,6 +310,17 @@ describe('Deploy workflow', () => {
         const workflow = readFileSync(path.join(__dirname, '../.github/workflows/deploy.yml'), 'utf8');
         expect(workflow.match(/id-token: write/g)).toHaveLength(1);
         expect(workflow.split(/^  deploy:$/m)[1]).toContain('id-token: write');
+    });
+
+    test('the deploy job installs nothing but the CDK command, in the version the build uses', () => {
+        const deployJob = readFileSync(path.join(__dirname, '../.github/workflows/deploy.yml'), 'utf8').split(/^  deploy:$/m)[1];
+        expect(deployJob.match(/npm ci.*|npm install.*|npx .*|pip .*/g)).toEqual(['npm ci --prefix deploy --ignore-scripts']);
+        const lock = (dir: string) => JSON.parse(readFileSync(path.join(__dirname, '..', dir, 'package-lock.json'), 'utf8')).packages;
+        const installed = Object.keys(lock('deploy')).filter((name) => name !== '');
+        expect(installed).toEqual(['node_modules/aws-cdk']);
+        // If this fails after an update, put the new version in deploy/package.json and run npm install there
+        const { version, integrity } = lock('.')['node_modules/aws-cdk'];
+        expect(lock('deploy')['node_modules/aws-cdk']).toMatchObject({ version, integrity });
     });
 });
 

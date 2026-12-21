@@ -1,0 +1,46 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OwnLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:us-west-2:*:log-group:NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "OwnTopics",
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": "arn:aws:sns:us-west-2:*:NepenthesCDKStack-*"
+    },
+    {
+      "Sid": "OwnKeys",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": [
+        "arn:aws:ssm:us-west-2:*:parameter/nepenthes/pushover/*",
+        "arn:aws:ssm:us-west-2:*:parameter/nepenthes/switchbot/*"
+      ]
+    },
+    {
+      "Sid": "DecryptOwnKeys",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "arn:aws:kms:us-west-2:*:key/*",
+      "Condition": { "StringEquals": { "kms:ViaService": "ssm.us-west-2.amazonaws.com" } }
+    },
+    {
+      "Sid": "HeartbeatMetric",
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutMetricData",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "cloudwatch:namespace": "NHomeZero" } }
+    },
+    {
+      "Sid": "ReadAlarms",
+      "Effect": "Allow",
+      "Action": "cloudwatch:DescribeAlarms",
+      "Resource": "*"
+    }
+  ]
+}
