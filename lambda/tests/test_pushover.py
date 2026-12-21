@@ -58,13 +58,33 @@ class TestLambdaHandler:
     @patch("nepenthes_pushover.requests.post")
     def test_handles_non_json_response(self, mock_post):
         mock_response = MagicMock()
-        mock_response.status_code = 500
-        mock_response.text = "Internal Server Error"
+        mock_response.status_code = 200
+        mock_response.text = "OK"
         mock_post.return_value = mock_response
 
         result = lambda_handler(_make_event("ALARM"), None)
-        assert result["statusCode"] == 500
-        assert result["body"] == {"raw": "Internal Server Error"}
+        assert result["statusCode"] == 200
+        assert result["body"] == {"raw": "OK"}
+
+    @pytest.mark.parametrize("status", [302, 400, 429, 500])
+    @patch("nepenthes_pushover.requests.post")
+    def test_fails_when_pushover_refuses(self, mock_post, status, caplog):
+        mock_post.return_value = MagicMock(status_code=status, text="answer from Pushover")
+
+        with pytest.raises(RuntimeError, match=f"HTTP {status}") as error:
+            lambda_handler(_make_event("ALARM"), None)
+
+        assert f"Pushover answered {status}" in caplog.text
+        for secret in ("value of /test/pushover/app-token", "value of /test/pushover/user-key"):
+            assert secret not in caplog.text + str(error.value)
+
+    @patch("nepenthes_pushover.requests.post")
+    def test_logs_the_status_when_sent(self, mock_post, caplog):
+        mock_post.return_value = MagicMock(status_code=200, text='{"status": 1}')
+
+        lambda_handler(_make_event("ALARM"), None)
+
+        assert [r.getMessage() for r in caplog.records] == ["Pushover answered 200"]
 
     @patch("nepenthes_pushover.requests.post")
     def test_skips_ok_state(self, mock_post):

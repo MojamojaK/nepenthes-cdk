@@ -96,8 +96,27 @@ export class NepenthesCDKStack extends cdk.Stack {
     powerOnTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesPiPlugOnFunction));
     nepenthesAlams.powerOnAlarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(powerOnTopic));
 
+    // A function that fails is reported by email straight from CloudWatch, through none of the three functions
+    const errorAlarm = (id: string, fn: cdk.aws_lambda.Function, alarmDescription: string) => {
+      const alarm = new cdk.aws_cloudwatch.Alarm(this, id, {
+        alarmDescription,
+        metric: fn.metricErrors({ period: cdk.Duration.minutes(5) }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: cdk.aws_cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cdk.aws_cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+      alarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(formattedAlarmSNSTopic));
+    };
+    errorAlarm("NPushoverErrorAlarm", lambdaFunctions.nepenthesPushoverFunction,
+      "A phone alert may not have been sent: the Pushover function failed");
+    errorAlarm("NAlarmEmailFormatterErrorAlarm", lambdaFunctions.nepenthesAlarmEmailFormatterFunction,
+      "An alarm email may not have been sent: the email formatter function failed");
+    errorAlarm("NPiPlugOnErrorAlarm", lambdaFunctions.nepenthesPiPlugOnFunction,
+      "The Pi's plug may not have been turned on: the plug function failed");
+
     // enforceSSL attaches a topic policy that replaces the SNS default one, so CloudWatch needs an explicit grant
-    for (const topic of [alarmSNSTopic, okActionSNSTopic, powerOnTopic]) {
+    for (const topic of [alarmSNSTopic, okActionSNSTopic, powerOnTopic, formattedAlarmSNSTopic]) {
       topic.addToResourcePolicy(new cdk.aws_iam.PolicyStatement({
         sid: 'AllowCloudWatchAlarmsPublish',
         principals: [new cdk.aws_iam.ServicePrincipal('cloudwatch.amazonaws.com')],

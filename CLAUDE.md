@@ -18,6 +18,8 @@ Pi --MQTT--> IoT rule --> Heartbeat metric
      (SwitchBot turnOn)          Lambda
 ```
 
+Any of the 3 Lambdas fails --> its error alarm --> NFormattedAlarmTopic --> Email (no Lambda in between)
+
 The rule writes a heartbeat of 1 when every plug and at least one meter answer the Pi, and otherwise nothing. The alarms count a period without one as bad.
 
 ## Build & Test
@@ -46,7 +48,7 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 
 - `bin/nepenthes_cdk.ts` - CDK app entry point (includes cdk-nag)
 - `lib/constants.ts` - The secrets' SSM parameter names and the heartbeat metric's name
-- `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics
+- `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics, the 3 Lambda error alarms
 - `lib/lambda-functions.ts` - The 3 Lambda functions (Python 3.15, ARM64)
 - `lib/nepenthes-alarms.ts` - The 2 heartbeat alarms
 - `lambda/` - Python Lambda source code and tests
@@ -57,7 +59,7 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 
 | Function | Trigger | Purpose |
 |---|---|---|
-| `nepenthes_pushover` | SNS (NAlarmTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on |
+| `nepenthes_pushover` | SNS (NAlarmTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on. Fails if Pushover refuses the message |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
 | `nepenthes_pi_plug_on` | SNS (NPiPowerOnTopic) | Turns the Pi's plug ("N. Pi") on through the SwitchBot API |
 
@@ -136,6 +138,6 @@ Triggers on push to `main` only. GitHub Actions logs require admin repo access t
 - Lambda functions in Python (3.15 runtime, ARM64 architecture)
 - All Lambdas share a single code asset from the `lambda/` directory
 - Use `logging` module (not `print()`) in Lambda code
-- Dependencies bundled at deploy time (no Lambda layers)
+- Dependencies bundled at deploy time (no Lambda layers) from `lambda/requirements.txt`, pinned with hashes. After changing `uv.lock`, run in `lambda/`: `uv export --frozen --no-dev --no-emit-project --no-annotate -o requirements.txt` (a test checks that they match)
 - cdk-nag (AWS Solutions) enforced — suppression requires explicit reason
 - Commit messages: imperative mood, concise single-line summary of the change

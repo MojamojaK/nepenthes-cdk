@@ -8,6 +8,10 @@ import { execSync } from 'child_process';
 import { copyFileSync, mkdirSync, readdirSync, statSync } from 'fs';
 import * as CONSTANTS from './constants';
 
+// The exact versions and hashes in lambda/requirements.txt, and only ready-made wheels: building a package from
+// source would run its code during the deploy.
+const PIP_INSTALL = 'install --require-hashes --only-binary :all:';
+
 function copyDirRecursive(src: string, dest: string): void {
     mkdirSync(dest, { recursive: true });
     for (const entry of readdirSync(src)) {
@@ -54,13 +58,14 @@ export class LambdaFunctions {
 
     constructor(scope: Construct) {
         const lambdaDir = path.join(__dirname, '../lambda');
+        const requirements = path.join(lambdaDir, 'requirements.txt');
         const localBundling: ILocalBundling = {
             tryBundle(outputDir: string): boolean {
                 try {
-                    execSync(`pip install requests -t "${outputDir}"`, { stdio: 'pipe' });
+                    execSync(`pip ${PIP_INSTALL} -r "${requirements}" -t "${outputDir}"`, { stdio: 'pipe' });
                 } catch {
                     try {
-                        execSync(`pip3 install requests -t "${outputDir}"`, { stdio: 'pipe' });
+                        execSync(`pip3 ${PIP_INSTALL} -r "${requirements}" -t "${outputDir}"`, { stdio: 'pipe' });
                     } catch {
                         return false;
                     }
@@ -76,7 +81,7 @@ export class LambdaFunctions {
                 platform: 'linux/arm64',
                 command: [
                     'bash', '-c',
-                    'pip install requests -t /asset-output && cp -au . /asset-output',
+                    `pip ${PIP_INSTALL} -r requirements.txt -t /asset-output && cp -au . /asset-output`,
                 ],
                 outputType: BundlingOutput.NOT_ARCHIVED,
                 local: localBundling,
