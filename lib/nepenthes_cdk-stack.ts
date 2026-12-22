@@ -97,6 +97,8 @@ export class NepenthesCDKStack extends cdk.Stack {
     alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(safeOffFunction));
     formattedAlarmSNSTopic.grantPublish(safeOffFunction);
     safeOffFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
+    // It acts on this alarm only, whatever else is published to the topic
+    safeOffFunction.addEnvironment("SAFE_OFF_ALARM_NAME", nepenthesAlams.alarms[0].alarmName);
 
     // Security notices from the Pi (sb-nepenthes-environment, helpers/security_alerts.py): logins, sudo, new code.
     // Alerts are mailed straight from the rule, through no function, and also go to the phone. Every notice is kept

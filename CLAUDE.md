@@ -68,7 +68,7 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 | `nepenthes_pushover` | SNS (NAlarmTopic, NSecurityTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on. Fails if Pushover refuses the message |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
 | `nepenthes_pi_plug_on` | SNS (NPiPowerOnTopic) | Turns the Pi's plug ("N. Pi") on through the SwitchBot API |
-| `nepenthes_safe_off` | SNS (NAlarmTopic) | When the Pi has been silent for 45 minutes, switches N. Peltier Upper/Lower, N. UV and N. Heater off (one at a time; a failure doesn't stop the others) and emails which went off. Pump, fans and fogger are left alone |
+| `nepenthes_safe_off` | SNS (NAlarmTopic; acts only on NHomeHeartbeatMissingAlarm) | When the Pi has been silent for 45 minutes, switches N. Peltier Upper/Lower, N. UV and N. Heater off (one at a time; a failure doesn't stop the others) and emails which went off. Pump, fans and fogger are left alone |
 
 ## CloudWatch Metrics
 

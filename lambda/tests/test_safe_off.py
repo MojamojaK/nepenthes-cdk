@@ -6,6 +6,7 @@ import pytest
 
 os.environ.setdefault("SAFE_OFF_PLUGS", "N. Peltier Upper,N. Peltier Lower,N. UV,N. Heater")
 os.environ.setdefault("FORMATTED_TOPIC_ARN", "arn:topic:formatted")
+os.environ.setdefault("SAFE_OFF_ALARM_NAME", "NepenthesCDKStack-NHomeHeartbeatMissingAlarm-X")
 
 import nepenthes_safe_off
 from nepenthes_safe_off import lambda_handler
@@ -13,8 +14,8 @@ from nepenthes_safe_off import lambda_handler
 PLUGS = ["N. Peltier Upper", "N. Peltier Lower", "N. UV", "N. Heater"]
 
 
-def _event(state="ALARM"):
-    return {"Records": [{"Sns": {"Message": json.dumps({"AlarmName": "NHomeHeartbeatMissingAlarm", "NewStateValue": state})}}]}
+def _event(state="ALARM", name="NepenthesCDKStack-NHomeHeartbeatMissingAlarm-X"):
+    return {"Records": [{"Sns": {"Message": json.dumps({"AlarmName": name, "NewStateValue": state})}}]}
 
 
 @pytest.fixture
@@ -84,7 +85,8 @@ def test_a_plug_that_cant_be_found_counts_as_failed(sns, switchbot):
     assert "FAILED: N. UV (Unable to fetch Device ID of N. UV)" in sns.publish.call_args.kwargs["Message"]
 
 
-@pytest.mark.parametrize("event", [_event("OK"), {}, {"Records": [{"Sns": {"Message": "{}"}}]}])
+@pytest.mark.parametrize("event", [_event("OK"), {}, {"Records": [{"Sns": {"Message": "{}"}}]},
+                                   _event(name="Test Alarm"), _event(name="NepenthesCDKStack-NPushoverErrorAlarm-Y")])
 def test_does_nothing_unless_the_alarm_went_off(sns, switchbot, event):
     retry, _ = switchbot
     assert lambda_handler(event, None) == {"switched_off": [], "failed": {}}
