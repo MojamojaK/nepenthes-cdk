@@ -18,7 +18,9 @@ Pi --MQTT--> IoT rule --> Heartbeat metric
      (SwitchBot turnOn)          Lambda
 ```
 
-Any of the 3 Lambdas fails --> its error alarm --> NFormattedAlarmTopic --> Email (no Lambda in between)
+NAlarmTopic also --> safe_off Lambda: switches the heating and cooling plugs off, result --> NFormattedAlarmTopic --> Email
+
+Any of the 4 Lambdas fails --> its error alarm --> NFormattedAlarmTopic --> Email (no Lambda in between)
 
 Pi --MQTT--> NSecurityAlertRule --> NFormattedAlarmTopic --> Email, and NSecurityTopic --> Pushover Lambda. NSecurityLogRule keeps every notice in the NSecurityLog log group for a year. (Logins, sudo use and new code on the Pi: `helpers/security_alerts.py` in sb-nepenthes-environment.)
 
@@ -51,7 +53,7 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 - `bin/nepenthes_cdk.ts` - CDK app entry point (includes cdk-nag)
 - `lib/constants.ts` - The secrets' SSM parameter names and the heartbeat metric's name
 - `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics, the 3 Lambda error alarms
-- `lib/lambda-functions.ts` - The 3 Lambda functions (Python 3.15, ARM64)
+- `lib/lambda-functions.ts` - The 4 Lambda functions (Python 3.15, ARM64)
 - `lib/nepenthes-alarms.ts` - The 2 heartbeat alarms
 - `lambda/` - Python Lambda source code and tests
 - `test/` - CDK unit tests (Jest)
@@ -66,6 +68,7 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 | `nepenthes_pushover` | SNS (NAlarmTopic, NSecurityTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on. Fails if Pushover refuses the message |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
 | `nepenthes_pi_plug_on` | SNS (NPiPowerOnTopic) | Turns the Pi's plug ("N. Pi") on through the SwitchBot API |
+| `nepenthes_safe_off` | SNS (NAlarmTopic) | When the Pi has been silent for 45 minutes, switches N. Peltier Upper/Lower, N. UV and N. Heater off (one at a time; a failure doesn't stop the others) and emails which went off. Pump, fans and fogger are left alone |
 
 ## CloudWatch Metrics
 

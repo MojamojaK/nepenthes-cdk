@@ -55,6 +55,7 @@ export class LambdaFunctions {
     public nepenthesPushoverFunction: lambda.Function;
     public nepenthesAlarmEmailFormatterFunction: lambda.Function;
     public nepenthesPiPlugOnFunction: lambda.Function;
+    public nepenthesSafeOffFunction: lambda.Function;
 
     constructor(scope: Construct) {
         const lambdaDir = path.join(__dirname, '../lambda');
@@ -143,6 +144,30 @@ export class LambdaFunctions {
             },
             logGroup: piPlugOnLogGroup,
             role: piPlugOnRole,
+            retryAttempts: 0,
+        });
+
+        const safeOffLogGroup = new logs.LogGroup(scope, 'NSafeOffLogGroup', {
+            retention: logs.RetentionDays.TWO_MONTHS,
+            removalPolicy: RemovalPolicy.DESTROY,
+        });
+        const safeOffRole = createLambdaRole(scope, 'NSafeOffRole', safeOffLogGroup);
+        allowParameters(safeOffRole, [CONSTANTS.PARAM_SB_TOKEN, CONSTANTS.PARAM_SB_SECRET_KEY]);
+        this.nepenthesSafeOffFunction = new lambda.Function(scope, "NSafeOffLambda", {
+            runtime: lambda.Runtime.PYTHON_3_15,
+            architecture: lambda.Architecture.ARM_64,
+            handler: 'nepenthes_safe_off.lambda_handler',
+            code: lambdaCode,
+            // Up to 4 plugs, each with retries and a 10-second limit per request
+            timeout: Duration.seconds(90),
+            environment: {
+                "SB_TOKEN_PARAM": CONSTANTS.PARAM_SB_TOKEN,
+                "SB_SECRET_KEY_PARAM": CONSTANTS.PARAM_SB_SECRET_KEY,
+                "SAFE_OFF_PLUGS": CONSTANTS.SAFE_OFF_PLUGS.join(","),
+            },
+            logGroup: safeOffLogGroup,
+            role: safeOffRole,
+            // Its own email says what happened; a second run would send a second one
             retryAttempts: 0,
         });
     }
