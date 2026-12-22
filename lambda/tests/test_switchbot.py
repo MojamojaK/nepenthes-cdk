@@ -100,6 +100,17 @@ class TestGetDeviceId:
             get_device_id("tok", "sec", "N. Pi")
 
     @patch("switchbot.requests.get")
+    def test_devices_without_the_usual_fields_are_passed_over(self, mock_get):
+        devices = [
+            {"deviceId": "hub-1", "deviceType": "Hub Mini"},
+            {"deviceName": "Remote", "deviceId": "ir-1", "remoteType": "Air Conditioner"},
+            {"deviceId": "no-name", "deviceType": "Plug Mini (JP)"},
+            *FAKE_DEVICE_LIST,
+        ]
+        mock_get.return_value = _make_api_response(devices)
+        assert get_device_id("tok", "sec", "N. Pi") == "pi-123"
+
+    @patch("switchbot.requests.get")
     def test_raises_on_api_error(self, mock_get):
         mock_get.return_value = MagicMock(json=MagicMock(return_value={"statusCode": 500}))
         with pytest.raises(RuntimeError, match="Unable to fetch Device IDs"):

@@ -22,11 +22,21 @@ export class NepenthesAlarms {
             treatMissingData: cdk.aws_cloudwatch.TreatMissingData.BREACHING,
             comparisonOperator: cdk.aws_cloudwatch.ComparisonOperator.LESS_THAN_OR_EQUAL_TO_THRESHOLD,
             threshold: 0,
-            metric: new cdk.aws_cloudwatch.Metric({
-                namespace: METRIC_NAMESPACE,
-                metricName: METRIC_NAME_HEARTBEAT,
+            // A missing period must count at once. Without FILL, CloudWatch keeps judging by the last heartbeat it
+            // has until several empty periods have passed: on 2026-12-22 the Pi was off for 40 minutes and the
+            // alarm still said OK.
+            metric: new cdk.aws_cloudwatch.MathExpression({
+                expression: 'FILL(heartbeat, 0)',
+                usingMetrics: {
+                    heartbeat: new cdk.aws_cloudwatch.Metric({
+                        namespace: METRIC_NAMESPACE,
+                        metricName: METRIC_NAME_HEARTBEAT,
+                        period: cdk.Duration.minutes(15),
+                        statistic: cdk.aws_cloudwatch.Stats.MAXIMUM,
+                    }),
+                },
+                label: 'Heartbeat, 0 when missing',
                 period: cdk.Duration.minutes(15),
-                statistic: cdk.aws_cloudwatch.Stats.MAXIMUM,
             }),
         });
 

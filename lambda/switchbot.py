@@ -54,9 +54,8 @@ def get_device_id(token, secret_key, name, type="Plug Mini (JP)"):
     if response.get("statusCode", 0) != 100:
         raise RuntimeError("Unable to fetch Device IDs. Response: {}".format(response))
     for d in response.get("body", {}).get("deviceList", []):
-        if not d["enableCloudService"]:
-            continue
-        if d["deviceType"] != type:
+        # Not every kind of device has every field: one without them must not stop the search for the others
+        if d.get("enableCloudService") is False or d.get("deviceType") != type or "deviceName" not in d:
             continue
         _device_id_cache[d["deviceName"]] = d["deviceId"]
 
