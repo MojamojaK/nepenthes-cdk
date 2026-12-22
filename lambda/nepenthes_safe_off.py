@@ -1,12 +1,13 @@
-"""Switches the heating and cooling plugs off when the Pi has sent no good heartbeat for 45 minutes.
+"""Switches the heating and cooling plugs off when the Pi has shown for 45 minutes no sign that it can switch them.
 
 Whatever the Pi last switched on stays on while it is gone: on 2026-12-22 a Peltier cooler ran for 45 minutes in an
 enclosure that was already too cold. The pump, fans and fogger are left as they are. Each plug is tried on its own,
 so one that fails doesn't stop the others. The result always goes out by email, even when time runs out; if any plug
 wasn't switched off for sure, the function fails too, so its error alarm says so.
 
-"No good heartbeat" doesn't always mean the Pi is down: a Pi that runs but doesn't see a plug or any meter sends none
-either. A running Pi switches the plugs back to what its readings call for.
+The sign is the Pi's loop_alive (the LoopAlive metric): its loop has run for a while and Bluetooth works. A Pi that
+only misses a plug or every meter still sends it, so this doesn't fight a Pi that is in control. A Pi that comes back
+switches the plugs back to what its readings call for; it doesn't keep this switch-off.
 """
 import json
 import logging
@@ -53,9 +54,14 @@ def _outcome(error):
 
 def lambda_handler(event, context):
     alarm = json.loads(event.get("Records", [{}])[0].get("Sns", {}).get("Message") or "{}")
-    # Only the one alarm it is for: a test message or another alarm on the same topic must not switch the heating off
-    if alarm.get("NewStateValue") != "ALARM" or alarm.get("AlarmName") != os.environ["SAFE_OFF_ALARM_NAME"]:
-        logger.info("Not acting on %s in state %s", alarm.get("AlarmName"), alarm.get("NewStateValue"))
+    # Only the one alarm it is for: a test message or another alarm on the same topic must not switch the heating off.
+    # And only when it goes off from OK: a new or changed alarm starts without a state, and its first look may find
+    # no LoopAlive at all just because the rule that writes it was made a minute ago. Once evaluated, the alarm
+    # never goes back to having no state, because FILL gives it a value for every period.
+    if (alarm.get("NewStateValue") != "ALARM" or alarm.get("OldStateValue") != "OK"
+            or alarm.get("AlarmName") != os.environ["SAFE_OFF_ALARM_NAME"]):
+        logger.info("Not acting on %s going from %s to %s",
+                    alarm.get("AlarmName"), alarm.get("OldStateValue"), alarm.get("NewStateValue"))
         return {"switched_off": [], "failed": {}}
 
     deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 - EMAIL_SECONDS
@@ -81,16 +87,16 @@ def lambda_handler(event, context):
 def _report(plugs, switched_off, failed):
     logger.info("Switched off: %s. Not for sure: %s", switched_off, failed)
     lines = [
-        "The Pi has sent no good heartbeat for 45 minutes: either it is down, or it runs but doesn't see a plug or "
-        "any meter. AWS has switched the heating and cooling off.",
+        "For 45 minutes the Pi has shown no sign that it can switch its plugs: it is down, stuck, or its Bluetooth "
+        "isn't working. AWS has switched the heating and cooling off.",
         "",
     ]
     lines += [f"Off:    {plug}" for plug in switched_off]
     lines += [f"FAILED: {plug} ({reason})" for plug, reason in failed.items()]
-    lines += ["", "The pump, fans and fogger were left as they were. A running Pi switches these plugs back to what "
-              "its readings call for."]
+    lines += ["", "The pump, fans and fogger were left as they were. When the Pi runs again, it switches these plugs "
+              "back to what its readings call for."]
     sns_client.publish(
         TopicArn=os.environ["FORMATTED_TOPIC_ARN"],
-        Subject=f"No heartbeat: {len(switched_off)} of {len(plugs)} heating/cooling plugs switched off"[:100],
+        Subject=f"Pi not in control: {len(switched_off)} of {len(plugs)} heating/cooling plugs switched off"[:100],
         Message="\n".join(lines),
     )

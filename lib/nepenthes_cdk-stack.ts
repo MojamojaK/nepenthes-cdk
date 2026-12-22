@@ -1,7 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { LambdaFunctions } from './lambda-functions';
-import { METRIC_NAME_HEARTBEAT, METRIC_NAMESPACE, PARAM_ALARM_EMAIL, QUIET_END_HOUR, ROLE_BOUNDARY_POLICY } from './constants';
+import { METRIC_NAME_HEARTBEAT, METRIC_NAME_LOOP_ALIVE, METRIC_NAMESPACE, PARAM_ALARM_EMAIL, QUIET_END_HOUR, ROLE_BOUNDARY_POLICY } from './constants';
 import { NepenthesAlarms } from './nepenthes-alarms';
 
 export class NepenthesCDKStack extends cdk.Stack {
@@ -13,7 +13,7 @@ export class NepenthesCDKStack extends cdk.Stack {
     cdk.aws_iam.PermissionsBoundary.of(this).apply(
       cdk.aws_iam.ManagedPolicy.fromManagedPolicyName(this, "NStackBoundary", ROLE_BOUNDARY_POLICY));
 
-    // Create a Lambda function with code from the "src/lambda" directory
+    // The Lambda functions, all with code from the "lambda" directory
     const lambdaFunctions = new LambdaFunctions(this);
 
     // The Pi's heartbeat goes straight from its MQTT message to the metric; everything else it measures goes to
@@ -54,6 +54,28 @@ export class NepenthesCDKStack extends cdk.Stack {
     // IoT checks that it can assume the role when the rule is made, so the policy has to be there first.
     heartbeatRule.node.addDependency(heartbeatRuleRole);
 
+    // The second signal: the Pi's loop runs and can switch its plugs, even when a plug or every meter is missing.
+    // A Pi that doesn't send loop_alive yet (sb-nepenthes-environment before it was added) counts by its heartbeat,
+    // so either side can be deployed first. The name starts with NHeartbeatRule, which the deploy role may manage.
+    const loopAliveRule = new cdk.aws_iot.CfnTopicRule(this, "NHeartbeatRuleLoopAlive", {
+      topicRulePayload: {
+        description: "The Pi's loop is alive and can switch plugs",
+        actions: [{
+          cloudwatchMetric: {
+            metricNamespace: METRIC_NAMESPACE,
+            metricName: METRIC_NAME_LOOP_ALIVE,
+            metricUnit: "None",
+            metricValue: "1",
+            roleArn: heartbeatRuleRole.roleArn,
+          }
+        }],
+        ruleDisabled: false,
+        sql: "SELECT loop_alive FROM 'log/nepenthes/nhome' WHERE loop_alive = true OR (isUndefined(loop_alive) AND should_heartbeat = true)",
+        awsIotSqlVersion: "2016-03-23",
+      }
+    });
+    loopAliveRule.node.addDependency(heartbeatRuleRole);
+
     // Setup SNS to alarm
     const nepenthesAlams = new NepenthesAlarms(this);
     const alarmSNSTopic = new cdk.aws_sns.Topic(this, "NAlarmTopic", { enforceSSL: true });
@@ -91,14 +113,28 @@ export class NepenthesCDKStack extends cdk.Stack {
     lambdaFunctions.nepenthesAlarmEmailFormatterFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
     alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesAlarmEmailFormatterFunction));
 
-    // The page also switches the heating and cooling off: whatever the Pi last switched on stays on while it is gone.
+    // A Pi that can't switch its plugs leaves on whatever it last switched on, so AWS switches the heating and cooling
+    // off. A Pi that runs but misses a plug or every meter still pages (above), but keeps control of its plugs.
     // The result is mailed straight to the email topic.
     const safeOffFunction = lambdaFunctions.nepenthesSafeOffFunction;
-    alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(safeOffFunction));
+    const safeOffTopic = new cdk.aws_sns.Topic(this, "NSafeOffTopic", { enforceSSL: true });
+    safeOffTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(safeOffFunction));
+    nepenthesAlams.loopSilentAlarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(safeOffTopic));
     formattedAlarmSNSTopic.grantPublish(safeOffFunction);
     safeOffFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
     // It acts on this alarm only, whatever else is published to the topic
-    safeOffFunction.addEnvironment("SAFE_OFF_ALARM_NAME", nepenthesAlams.alarms[0].alarmName);
+    safeOffFunction.addEnvironment("SAFE_OFF_ALARM_NAME", nepenthesAlams.loopSilentAlarm.alarmName);
+
+    // The page says whether the Pi's loop is gone too, so he can tell "Pi down" from "a plug or the meters missing"
+    const pageAlarm = nepenthesAlams.alarms[0];
+    for (const fn of [pushoverFunction, lambdaFunctions.nepenthesAlarmEmailFormatterFunction]) {
+      fn.addEnvironment("PAGE_ALARM_NAME", pageAlarm.alarmName);
+      fn.addEnvironment("LOOP_ALARM_NAME", nepenthesAlams.loopSilentAlarm.alarmName);
+    }
+    lambdaFunctions.nepenthesAlarmEmailFormatterFunction.role!.addToPrincipalPolicy(new cdk.aws_iam.PolicyStatement({
+      actions: ['cloudwatch:DescribeAlarms'],
+      resources: [nepenthesAlams.loopSilentAlarm.alarmArn],
+    }));
 
     // Security notices from the Pi (sb-nepenthes-environment, helpers/security_alerts.py): logins, sudo, new code.
     // Alerts are mailed straight from the rule, through no function, and also go to the phone. Every notice is kept
@@ -148,7 +184,7 @@ export class NepenthesCDKStack extends cdk.Stack {
     powerOnTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesPiPlugOnFunction));
     nepenthesAlams.powerOnAlarm.addAlarmAction(new cdk.aws_cloudwatch_actions.SnsAction(powerOnTopic));
 
-    // A function that fails is reported by email straight from CloudWatch, through none of the three functions
+    // A function that fails is reported by email straight from CloudWatch, through none of the functions
     const errorAlarm = (id: string, fn: cdk.aws_lambda.Function, alarmDescription: string) => {
       const alarm = new cdk.aws_cloudwatch.Alarm(this, id, {
         alarmDescription,
@@ -170,7 +206,7 @@ export class NepenthesCDKStack extends cdk.Stack {
       "Heating or cooling may still be on while the Pi is gone: switching them off failed");
 
     // enforceSSL attaches a topic policy that replaces the SNS default one, so CloudWatch needs an explicit grant
-    for (const topic of [alarmSNSTopic, okActionSNSTopic, powerOnTopic, formattedAlarmSNSTopic]) {
+    for (const topic of [alarmSNSTopic, okActionSNSTopic, powerOnTopic, formattedAlarmSNSTopic, safeOffTopic]) {
       topic.addToResourcePolicy(new cdk.aws_iam.PolicyStatement({
         sid: 'AllowCloudWatchAlarmsPublish',
         principals: [new cdk.aws_iam.ServicePrincipal('cloudwatch.amazonaws.com')],

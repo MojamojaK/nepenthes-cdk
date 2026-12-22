@@ -150,8 +150,21 @@ describe('Log Groups', () => {
 });
 
 describe('IoT Rule', () => {
+    test("writes LoopAlive from the Pi's loop_alive, or from its heartbeat while it doesn't send one", () => {
+        template.hasResourceProperties('AWS::IoT::TopicRule', {
+            TopicRulePayload: {
+                Sql: "SELECT loop_alive FROM 'log/nepenthes/nhome' WHERE loop_alive = true OR (isUndefined(loop_alive) AND should_heartbeat = true)",
+                RuleDisabled: false,
+                Actions: [{ CloudwatchMetric: { MetricNamespace: 'NHomeZero', MetricName: 'LoopAlive', MetricUnit: 'None', MetricValue: '1' } }],
+            },
+        });
+        // The deploy role may manage only rules whose names start like this (aws-infra)
+        const ids = Object.keys(template.findResources('AWS::IoT::TopicRule'));
+        expect(ids.every((id) => id.startsWith('NHeartbeatRule') || id.startsWith('NSecurity'))).toBe(true);
+    });
+
     test('writes only the heartbeat metric, as a fixed 1 for good heartbeats', () => {
-        template.resourceCountIs('AWS::IoT::TopicRule', 3);
+        template.resourceCountIs('AWS::IoT::TopicRule', 4);
         template.hasResourceProperties('AWS::IoT::TopicRule', {
             TopicRulePayload: {
                 Sql: "SELECT should_heartbeat FROM 'log/nepenthes/nhome' WHERE should_heartbeat = true",
@@ -235,7 +248,7 @@ describe('Quiet time', () => {
 
 describe('SNS Topics', () => {
     test('creates 5 SNS topics (alarm, formatted, ok-action, power-on, security)', () => {
-        template.resourceCountIs('AWS::SNS::Topic', 5);
+        template.resourceCountIs('AWS::SNS::Topic', 6);
     });
 
     test('has email subscription on formatted alarm topic', () => {
@@ -256,7 +269,7 @@ describe('SNS Topics', () => {
                 actionTopics.add(action.Ref);
             }
         }
-        expect(actionTopics.size).toBe(4);
+        expect(actionTopics.size).toBe(5);
 
         const policies = Object.values(template.findResources('AWS::SNS::TopicPolicy'));
         for (const topic of actionTopics) {
@@ -281,7 +294,7 @@ describe('SNS Topics', () => {
 
 describe('CloudWatch Alarms', () => {
     const topicOf = (id: RegExp) => Object.keys(template.findResources('AWS::SNS::Topic')).find((key) => id.test(key));
-    const alarm = (periods: number) => {
+    const alarm = (periods: number, metricName: string) => {
         const found = Object.values(template.findResources('AWS::CloudWatch::Alarm', {
             Properties: {
                 TreatMissingData: 'breaching',
@@ -290,13 +303,13 @@ describe('CloudWatch Alarms', () => {
                 ActionsEnabled: true,
                 EvaluationPeriods: periods,
                 DatapointsToAlarm: periods,
-                // A missing heartbeat counts as 0 at once (FILL), not after CloudWatch's own wait
+                // A missing signal counts as 0 at once (FILL), not after CloudWatch's own wait
                 Metrics: [
-                    Match.objectLike({ Expression: 'FILL(heartbeat, 0)', ReturnData: true }),
+                    Match.objectLike({ Expression: `FILL(${metricName.toLowerCase()}, 0)`, ReturnData: true }),
                     Match.objectLike({
-                        Id: 'heartbeat',
+                        Id: metricName.toLowerCase(),
                         ReturnData: false,
-                        MetricStat: { Metric: { Namespace: 'NHomeZero', MetricName: 'Heartbeat' }, Period: 900, Stat: 'Maximum' },
+                        MetricStat: { Metric: { Namespace: 'NHomeZero', MetricName: metricName }, Period: 900, Stat: 'Maximum' },
                     }),
                 ],
             },
@@ -306,7 +319,7 @@ describe('CloudWatch Alarms', () => {
     };
 
     test('there are only the two heartbeat alarms and one error alarm per function', () => {
-        template.resourceCountIs('AWS::CloudWatch::Alarm', 6);
+        template.resourceCountIs('AWS::CloudWatch::Alarm', 7);
     });
 
     test.each(['NPushoverAssetLambda', 'NAlarmEmailFormatterLambda', 'NPiPlugOnLambda', 'NSafeOffLambda'])('an error in %s is mailed without any function', (id) => {
@@ -331,8 +344,8 @@ describe('CloudWatch Alarms', () => {
         expect(subscribers.map((s) => s.Properties.Protocol)).toEqual(['email']);
     });
 
-    test('the first bad period turns the Pi on and pages nobody', () => {
-        const { AlarmActions, OKActions } = alarm(1);
+    test('the first period without the loop turns the Pi on and pages nobody', () => {
+        const { AlarmActions, OKActions } = alarm(1, 'LoopAlive');
         expect(AlarmActions).toEqual([{ Ref: topicOf(/^NPiPowerOnTopic/) }]);
         expect(OKActions).toBeUndefined();
         const subscribers = Object.values(template.findResources('AWS::SNS::Subscription', {
@@ -342,22 +355,41 @@ describe('CloudWatch Alarms', () => {
         expect(JSON.stringify(subscribers[0].Properties.Endpoint)).toContain('NPiPlugOnLambda');
     });
 
-    test('the page also switches the heating and cooling off, and mails the result', () => {
+    test('three periods without the loop switch the heating and cooling off, and mail the result', () => {
+        const { AlarmActions, OKActions } = alarm(3, 'LoopAlive');
+        expect(AlarmActions).toEqual([{ Ref: topicOf(/^NSafeOffTopic/) }]);
+        expect(OKActions).toBeUndefined();
         const functionId = Object.keys(template.findResources('AWS::Lambda::Function')).find((key) => key.startsWith('NSafeOffLambda'))!;
         const fn = template.findResources('AWS::Lambda::Function')[functionId].Properties;
         expect(fn.Handler).toBe('nepenthes_safe_off.lambda_handler');
         expect(fn.Environment.Variables.SAFE_OFF_PLUGS).toBe('N. Peltier Upper,N. Peltier Lower,N. UV,N. Heater');
         expect(fn.Environment.Variables.FORMATTED_TOPIC_ARN).toEqual({ Ref: topicOf(/^NFormattedAlarmTopic/) });
-        const pageAlarm = Object.keys(template.findResources('AWS::CloudWatch::Alarm')).find((key) => key.startsWith('NHomeHeartbeatMissingAlarm'))!;
-        expect(fn.Environment.Variables.SAFE_OFF_ALARM_NAME).toEqual({ Ref: pageAlarm });
+        const loopAlarm = Object.keys(template.findResources('AWS::CloudWatch::Alarm')).find((key) => key.startsWith('NLoopSilentAlarm'))!;
+        expect(fn.Environment.Variables.SAFE_OFF_ALARM_NAME).toEqual({ Ref: loopAlarm });
         const subscriptions = Object.values(template.findResources('AWS::SNS::Subscription', {
             Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [functionId, 'Arn'] } },
         }));
-        expect(subscriptions.map((s) => s.Properties.TopicArn)).toEqual([{ Ref: topicOf(/^NAlarmTopic/) }]);
+        expect(subscriptions.map((s) => s.Properties.TopicArn)).toEqual([{ Ref: topicOf(/^NSafeOffTopic/) }]);
     });
 
-    test('three bad periods page, and recovery is mailed', () => {
-        const { AlarmActions, OKActions } = alarm(3);
+    test('the page says whether the loop is gone too', () => {
+        const loopAlarm = Object.keys(template.findResources('AWS::CloudWatch::Alarm')).find((key) => key.startsWith('NLoopSilentAlarm'))!;
+        const pageAlarm = Object.keys(template.findResources('AWS::CloudWatch::Alarm')).find((key) => key.startsWith('NHomeHeartbeatMissingAlarm'))!;
+        for (const handler of ['nepenthes_pushover.lambda_handler', 'nepenthes_alarm_email_formatter.lambda_handler']) {
+            template.hasResourceProperties('AWS::Lambda::Function', {
+                Handler: handler,
+                Environment: { Variables: Match.objectLike({ PAGE_ALARM_NAME: { Ref: pageAlarm }, LOOP_ALARM_NAME: { Ref: loopAlarm } }) },
+            });
+        }
+        // The formatter may read only that one alarm
+        template.hasResourceProperties('AWS::IAM::Policy', {
+            PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({
+                Action: 'cloudwatch:DescribeAlarms', Resource: { 'Fn::GetAtt': [loopAlarm, 'Arn'] } })]) },
+        });
+    });
+
+    test('three periods without a heartbeat page, and recovery is mailed', () => {
+        const { AlarmActions, OKActions } = alarm(3, 'Heartbeat');
         expect(AlarmActions).toEqual([{ Ref: topicOf(/^NAlarmTopic/) }]);
         expect(OKActions).toEqual([{ Ref: topicOf(/^NOkActionTopic/) }]);
     });

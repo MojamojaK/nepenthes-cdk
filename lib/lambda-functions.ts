@@ -121,6 +121,8 @@ export class LambdaFunctions {
             architecture: lambda.Architecture.ARM_64,
             handler: 'nepenthes_alarm_email_formatter.lambda_handler',
             code: lambdaCode,
+            // Looks up one alarm's state before sending
+            timeout: Duration.seconds(10),
             logGroup: emailFormatterLogGroup,
             role: createLambdaRole(scope, 'NAlarmEmailFormatterRole', emailFormatterLogGroup),
             retryAttempts: 1,
