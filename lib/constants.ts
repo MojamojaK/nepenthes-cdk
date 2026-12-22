@@ -10,6 +10,8 @@ export const PARAM_ALARM_EMAIL = "/nepenthes/alarm-email";             // String
 // Metric constants (not secrets)
 export const METRIC_NAMESPACE = "NHomeZero";
 export const METRIC_NAME_HEARTBEAT = "Heartbeat";
+// 1 when the Pi's control loop has run for a while and can switch its plugs, even if a plug or every meter is missing
+export const METRIC_NAME_LOOP_ALIVE = "LoopAlive";
 
 // Pushover makes no sound from QUIET_START_HOUR until QUIET_END_HOUR the next morning (Japan time, whole hours)
 export const QUIET_START_HOUR = 23;

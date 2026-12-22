@@ -1,6 +1,8 @@
 import json
 import re
 
+from loop_state import loop_line
+
 
 COMPARISON_SYMBOLS = {
     "GreaterThanOrEqualToThreshold": ">=",
@@ -95,6 +97,9 @@ def format_alarm(sns_record):
     recent_values = _extract_recent_values(reason)
 
     body_lines = [f"{description}", ""] if description else []
+    loop = loop_line(alarm)
+    if loop:
+        body_lines += [loop, ""]
     body_lines += [
         f"State:     {old_state} -> {new_state}",
         f"Time:      {state_change_time}",

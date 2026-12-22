@@ -6,7 +6,7 @@ import pytest
 
 os.environ.setdefault("SAFE_OFF_PLUGS", "N. Peltier Upper,N. Peltier Lower,N. UV,N. Heater")
 os.environ.setdefault("FORMATTED_TOPIC_ARN", "arn:topic:formatted")
-os.environ.setdefault("SAFE_OFF_ALARM_NAME", "NepenthesCDKStack-NHomeHeartbeatMissingAlarm-X")
+os.environ.setdefault("SAFE_OFF_ALARM_NAME", "NepenthesCDKStack-NLoopSilentAlarm-X")
 
 import nepenthes_safe_off
 from nepenthes_safe_off import lambda_handler
@@ -15,8 +15,8 @@ CONTEXT = MagicMock(get_remaining_time_in_millis=MagicMock(return_value=180_000)
 PLUGS = ["N. Peltier Upper", "N. Peltier Lower", "N. UV", "N. Heater"]
 
 
-def _event(state="ALARM", name="NepenthesCDKStack-NHomeHeartbeatMissingAlarm-X"):
-    return {"Records": [{"Sns": {"Message": json.dumps({"AlarmName": name, "NewStateValue": state})}}]}
+def _event(state="ALARM", name="NepenthesCDKStack-NLoopSilentAlarm-X", old="OK"):
+    return {"Records": [{"Sns": {"Message": json.dumps({"AlarmName": name, "NewStateValue": state, "OldStateValue": old})}}]}
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def test_switches_every_thermal_plug_off_and_mails_the_result(sns, switchbot):
     assert post.call_args.args[0].endswith("/devices/id-N. Heater/commands")
     mail = sns.publish.call_args.kwargs
     assert mail["TopicArn"] == os.environ["FORMATTED_TOPIC_ARN"]
-    assert mail["Subject"] == "No heartbeat: 4 of 4 heating/cooling plugs switched off"
+    assert mail["Subject"] == "Pi not in control: 4 of 4 heating/cooling plugs switched off"
     assert "Off:    N. Peltier Upper" in mail["Message"]
     assert "pump, fans and fogger" in mail["Message"]
 
@@ -69,7 +69,7 @@ def test_one_failure_doesnt_stop_the_others_and_fails_the_function(sns, switchbo
 
     assert len(post.call_args_list) == 4
     mail = sns.publish.call_args.kwargs
-    assert mail["Subject"] == "No heartbeat: 3 of 4 heating/cooling plugs switched off"
+    assert mail["Subject"] == "Pi not in control: 3 of 4 heating/cooling plugs switched off"
     assert "FAILED: N. Peltier Lower (SwitchBot refused turnOff: status 161)" in mail["Message"]
 
 
@@ -87,7 +87,9 @@ def test_a_plug_that_cant_be_found_counts_as_failed(sns, switchbot):
 
 
 @pytest.mark.parametrize("event", [_event("OK"), {}, {"Records": [{"Sns": {"Message": "{}"}}]},
-                                   _event(name="Test Alarm"), _event(name="NepenthesCDKStack-NPushoverErrorAlarm-Y")])
+                                   _event(name="Test Alarm"), _event(name="NepenthesCDKStack-NPushoverErrorAlarm-Y"), _event(name="NepenthesCDKStack-NHomeHeartbeatMissingAlarm-Z"),
+                                   # the first look of a new or changed alarm, as at the deploy that makes it
+                                   _event(old="INSUFFICIENT_DATA")])
 def test_does_nothing_unless_the_alarm_went_off(sns, switchbot, event):
     retry, _ = switchbot
     assert lambda_handler(event, CONTEXT) == {"switched_off": [], "failed": {}}
@@ -95,11 +97,11 @@ def test_does_nothing_unless_the_alarm_went_off(sns, switchbot, event):
     sns.publish.assert_not_called()
 
 
-def test_the_email_says_the_pi_may_still_be_running(sns, switchbot):
+def test_the_email_says_why_and_what_happens_next(sns, switchbot):
     lambda_handler(_event(), CONTEXT)
     message = sns.publish.call_args.kwargs["Message"]
-    assert "or it runs but doesn't see a plug or any meter" in message
-    assert "A running Pi switches these plugs back" in message
+    assert "no sign that it can switch its plugs: it is down, stuck, or its Bluetooth isn't working" in message
+    assert "When the Pi runs again, it switches these plugs back" in message
 
 
 def test_without_keys_every_plug_is_listed_as_not_tried(sns, switchbot):

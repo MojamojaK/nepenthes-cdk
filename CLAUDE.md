@@ -7,24 +7,22 @@ Nepenthes-CDK is an AWS CDK (TypeScript) project with one job: noticing when the
 ## Architecture
 
 ```
-Pi --MQTT--> IoT rule --> Heartbeat metric
-                              |
-      1 bad 15-min period     |     3 bad periods in a row
-   NHeartbeatPowerOnAlarm <---+---> NHomeHeartbeatMissingAlarm
-              |                            |            \
-      NPiPowerOnTopic                 NAlarmTopic   NOkActionTopic (recovery)
-              |                       /         \         |
-     pi_plug_on Lambda          Pushover   Email formatter Lambda --> NFormattedAlarmTopic --> Email
-     (SwitchBot turnOn)          Lambda
+Pi --MQTT--> IoT rules --> Heartbeat metric (every plug and a meter seen)
+                       --> LoopAlive metric (the Pi's loop runs and can switch plugs)
+
+LoopAlive: 1 bad 15-min period --> NHeartbeatPowerOnAlarm --> NPiPowerOnTopic --> pi_plug_on Lambda (SwitchBot turnOn)
+LoopAlive: 3 bad periods       --> NLoopSilentAlarm --> NSafeOffTopic --> safe_off Lambda (heating/cooling off) --> NFormattedAlarmTopic --> Email
+Heartbeat: 3 bad periods       --> NHomeHeartbeatMissingAlarm --> NAlarmTopic --> Pushover Lambda + Email formatter Lambda --> NFormattedAlarmTopic --> Email
+                                                            \--> NOkActionTopic (recovery) --> Email formatter Lambda
 ```
 
-NAlarmTopic also --> safe_off Lambda: switches the heating and cooling plugs off, result --> NFormattedAlarmTopic --> Email
+The page says whether NLoopSilentAlarm is on too, so "Pi down" can be told from "a plug or every meter missing". A Pi that sends no `loop_alive` yet counts by its heartbeat, so either repo can be deployed first.
 
 Any of the 4 Lambdas fails --> its error alarm --> NFormattedAlarmTopic --> Email (no Lambda in between)
 
 Pi --MQTT--> NSecurityAlertRule --> NFormattedAlarmTopic --> Email, and NSecurityTopic --> Pushover Lambda. NSecurityLogRule keeps every notice in the NSecurityLog log group for a year. (Logins, sudo use and new code on the Pi: `helpers/security_alerts.py` in sb-nepenthes-environment.)
 
-The rule writes a heartbeat of 1 when every plug and at least one meter answer the Pi, and otherwise nothing. The alarms count a period without one as bad.
+The heartbeat rule writes 1 when every plug and at least one meter answer the Pi, and otherwise nothing. The loop rule writes LoopAlive 1 when the Pi says `loop_alive` (its loop has run for 5 minutes and Bluetooth works). The alarms count a period without one as bad.
 
 ## Build & Test
 
@@ -52,9 +50,9 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 
 - `bin/nepenthes_cdk.ts` - CDK app entry point (includes cdk-nag)
 - `lib/constants.ts` - The secrets' SSM parameter names and the heartbeat metric's name
-- `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics, the 3 Lambda error alarms
+- `lib/nepenthes_cdk-stack.ts` - Main stack: IoT rule and its role, SNS topics, the 4 Lambda error alarms
 - `lib/lambda-functions.ts` - The 4 Lambda functions (Python 3.15, ARM64)
-- `lib/nepenthes-alarms.ts` - The 2 heartbeat alarms
+- `lib/nepenthes-alarms.ts` - The 3 alarms on the Pi's heartbeat and loop
 - `lambda/` - Python Lambda source code and tests
 - `test/` - CDK unit tests (Jest)
 - `deploy/` - The one npm package the deploy job installs
@@ -68,12 +66,12 @@ Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by han
 | `nepenthes_pushover` | SNS (NAlarmTopic, NSecurityTopic), EventBridge (10:00 JST) | Sends critical Pushover notifications (priority 2, skips OK state). Silent (priority -1) from 23:00 to 10:00 JST; at 10:00 it rings for alarms that started in that time and are still on. Fails if Pushover refuses the message |
 | `nepenthes_alarm_email_formatter` | SNS (NAlarmTopic + NOkActionTopic) | Formats alarm JSON into readable email, publishes to NFormattedAlarmTopic |
 | `nepenthes_pi_plug_on` | SNS (NPiPowerOnTopic) | Turns the Pi's plug ("N. Pi") on through the SwitchBot API |
-| `nepenthes_safe_off` | SNS (NAlarmTopic; acts only on NHomeHeartbeatMissingAlarm) | When the Pi has been silent for 45 minutes, switches N. Peltier Upper/Lower, N. UV and N. Heater off (one at a time; a failure doesn't stop the others) and emails which went off. Pump, fans and fogger are left alone |
+| `nepenthes_safe_off` | SNS (NSafeOffTopic; acts only on NLoopSilentAlarm) | When the Pi has shown no sign for 45 minutes that it can switch its plugs, switches N. Peltier Upper/Lower, N. UV and N. Heater off (one at a time; a failure doesn't stop the others) and emails which went off. Pump, fans and fogger are left alone |
 
 ## CloudWatch Metrics
 
 - **Namespace**: `NHomeZero`
-- **Heartbeat** (no dimensions) is the only metric still written. Older ones (Temperature, Power, ...) stay readable until CloudWatch expires them, after 15 months.
+- **Heartbeat** and **LoopAlive** (no dimensions) are the only metrics still written. Older ones (Temperature, Power, ...) stay readable until CloudWatch expires them, after 15 months.
 
 ## AWS CLI
 
