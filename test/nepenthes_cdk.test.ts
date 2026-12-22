@@ -29,7 +29,7 @@ describe('Secrets', () => {
             .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
             .filter((statement) => statement.Action === 'ssm:GetParameter');
         const resources = readers.map((statement) => JSON.stringify(statement.Resource));
-        expect(resources).toHaveLength(2);
+        expect(resources).toHaveLength(3);
         expect(resources.find((r) => r.includes('pushover'))).toMatch(/parameter\/nepenthes\/pushover\/app-token.*parameter\/nepenthes\/pushover\/user-key/);
         expect(resources.find((r) => r.includes('switchbot'))).toMatch(/parameter\/nepenthes\/switchbot\/token.*parameter\/nepenthes\/switchbot\/secret/);
         expect(resources.join()).not.toContain('*');
@@ -48,7 +48,7 @@ describe('IAM roles', () => {
 
 describe('Lambda Functions', () => {
     test('creates 3 Lambda functions with Python 3.15 runtime', () => {
-        template.resourceCountIs('AWS::Lambda::Function', 3);
+        template.resourceCountIs('AWS::Lambda::Function', 4);
 
         template.hasResourceProperties('AWS::Lambda::Function', {
             Runtime: 'python3.15',
@@ -141,7 +141,7 @@ describe('Lambda bundling without Docker', () => {
 
 describe('Log Groups', () => {
     test('creates 3 log groups with 60-day retention, and the security log', () => {
-        template.resourceCountIs('AWS::Logs::LogGroup', 4);
+        template.resourceCountIs('AWS::Logs::LogGroup', 5);
 
         template.hasResourceProperties('AWS::Logs::LogGroup', {
             RetentionInDays: 60,
@@ -299,10 +299,10 @@ describe('CloudWatch Alarms', () => {
     };
 
     test('there are only the two heartbeat alarms and one error alarm per function', () => {
-        template.resourceCountIs('AWS::CloudWatch::Alarm', 5);
+        template.resourceCountIs('AWS::CloudWatch::Alarm', 6);
     });
 
-    test.each(['NPushoverAssetLambda', 'NAlarmEmailFormatterLambda', 'NPiPlugOnLambda'])('an error in %s is mailed without any function', (id) => {
+    test.each(['NPushoverAssetLambda', 'NAlarmEmailFormatterLambda', 'NPiPlugOnLambda', 'NSafeOffLambda'])('an error in %s is mailed without any function', (id) => {
         const functionId = Object.keys(template.findResources('AWS::Lambda::Function')).find((key) => key.startsWith(id));
         const found = Object.values(template.findResources('AWS::CloudWatch::Alarm', {
             Properties: {
@@ -333,6 +333,18 @@ describe('CloudWatch Alarms', () => {
         }));
         expect(subscribers.length).toBe(1);
         expect(JSON.stringify(subscribers[0].Properties.Endpoint)).toContain('NPiPlugOnLambda');
+    });
+
+    test('the page also switches the heating and cooling off, and mails the result', () => {
+        const functionId = Object.keys(template.findResources('AWS::Lambda::Function')).find((key) => key.startsWith('NSafeOffLambda'))!;
+        const fn = template.findResources('AWS::Lambda::Function')[functionId].Properties;
+        expect(fn.Handler).toBe('nepenthes_safe_off.lambda_handler');
+        expect(fn.Environment.Variables.SAFE_OFF_PLUGS).toBe('N. Peltier Upper,N. Peltier Lower,N. UV,N. Heater');
+        expect(fn.Environment.Variables.FORMATTED_TOPIC_ARN).toEqual({ Ref: topicOf(/^NFormattedAlarmTopic/) });
+        const subscriptions = Object.values(template.findResources('AWS::SNS::Subscription', {
+            Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [functionId, 'Arn'] } },
+        }));
+        expect(subscriptions.map((s) => s.Properties.TopicArn)).toEqual([{ Ref: topicOf(/^NAlarmTopic/) }]);
     });
 
     test('three bad periods page, and recovery is mailed', () => {

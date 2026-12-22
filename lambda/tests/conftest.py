@@ -22,5 +22,6 @@ def fake_secrets(request):
     fake = lambda env_name: f"value of {os.environ[env_name]}"
     with patch("secrets_store.get_secret", side_effect=fake), \
          patch("nepenthes_pi_plug_on.get_secret", side_effect=fake), \
-         patch("nepenthes_pushover.get_secret", side_effect=fake):
+         patch("nepenthes_pushover.get_secret", side_effect=fake), \
+         patch("nepenthes_safe_off.get_secret", side_effect=fake):
         yield

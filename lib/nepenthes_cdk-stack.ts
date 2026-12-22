@@ -91,6 +91,13 @@ export class NepenthesCDKStack extends cdk.Stack {
     lambdaFunctions.nepenthesAlarmEmailFormatterFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
     alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(lambdaFunctions.nepenthesAlarmEmailFormatterFunction));
 
+    // The page also switches the heating and cooling off: whatever the Pi last switched on stays on while it is gone.
+    // The result is mailed straight to the email topic.
+    const safeOffFunction = lambdaFunctions.nepenthesSafeOffFunction;
+    alarmSNSTopic.addSubscription(new cdk.aws_sns_subscriptions.LambdaSubscription(safeOffFunction));
+    formattedAlarmSNSTopic.grantPublish(safeOffFunction);
+    safeOffFunction.addEnvironment("FORMATTED_TOPIC_ARN", formattedAlarmSNSTopic.topicArn);
+
     // Security notices from the Pi (sb-nepenthes-environment, helpers/security_alerts.py): logins, sudo, new code.
     // Alerts are mailed straight from the rule, through no function, and also go to the phone. Every notice is kept
     // here, where an intruder on the Pi can't erase it.
@@ -157,6 +164,8 @@ export class NepenthesCDKStack extends cdk.Stack {
       "An alarm email may not have been sent: the email formatter function failed");
     errorAlarm("NPiPlugOnErrorAlarm", lambdaFunctions.nepenthesPiPlugOnFunction,
       "The Pi's plug may not have been turned on: the plug function failed");
+    errorAlarm("NSafeOffErrorAlarm", safeOffFunction,
+      "Heating or cooling may still be on while the Pi is gone: switching them off failed");
 
     // enforceSSL attaches a topic policy that replaces the SNS default one, so CloudWatch needs an explicit grant
     for (const topic of [alarmSNSTopic, okActionSNSTopic, powerOnTopic, formattedAlarmSNSTopic]) {

@@ -17,3 +17,7 @@ export const QUIET_END_HOUR = 10;
 
 // The permissions boundary every role in the stack must have; managed in aws-infra
 export const ROLE_BOUNDARY_POLICY = "NepenthesStackBoundary";
+
+// Switched off by AWS when the Pi has been silent long enough to page: what it last switched on stays on while it is
+// gone. The pump, fans and fogger are left alone.
+export const SAFE_OFF_PLUGS = ["N. Peltier Upper", "N. Peltier Lower", "N. UV", "N. Heater"];
