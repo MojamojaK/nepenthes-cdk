@@ -341,6 +341,8 @@ describe('CloudWatch Alarms', () => {
         expect(fn.Handler).toBe('nepenthes_safe_off.lambda_handler');
         expect(fn.Environment.Variables.SAFE_OFF_PLUGS).toBe('N. Peltier Upper,N. Peltier Lower,N. UV,N. Heater');
         expect(fn.Environment.Variables.FORMATTED_TOPIC_ARN).toEqual({ Ref: topicOf(/^NFormattedAlarmTopic/) });
+        const pageAlarm = Object.keys(template.findResources('AWS::CloudWatch::Alarm')).find((key) => key.startsWith('NHomeHeartbeatMissingAlarm'))!;
+        expect(fn.Environment.Variables.SAFE_OFF_ALARM_NAME).toEqual({ Ref: pageAlarm });
         const subscriptions = Object.values(template.findResources('AWS::SNS::Subscription', {
             Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [functionId, 'Arn'] } },
         }));

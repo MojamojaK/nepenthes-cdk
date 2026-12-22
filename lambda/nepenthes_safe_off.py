@@ -36,7 +36,9 @@ def _turn_off(keys):
 
 def lambda_handler(event, _):
     alarm = json.loads(event.get("Records", [{}])[0].get("Sns", {}).get("Message") or "{}")
-    if alarm.get("NewStateValue") != "ALARM":
+    # Only the one alarm it is for: a test message or another alarm on the same topic must not switch the heating off
+    if alarm.get("NewStateValue") != "ALARM" or alarm.get("AlarmName") != os.environ["SAFE_OFF_ALARM_NAME"]:
+        logger.info("Not acting on %s in state %s", alarm.get("AlarmName"), alarm.get("NewStateValue"))
         return {"switched_off": [], "failed": {}}
 
     keys = _keys()
