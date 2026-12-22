@@ -5,6 +5,7 @@
 name: gitleaks
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -35,9 +36,13 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          zero=0000000000000000000000000000000000000000
           if [ "$EVENT" = pull_request ]; then range="$PR_BASE..$PR_HEAD"
-          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$BEFORE" 2>/dev/null; then range="$BEFORE..$AFTER"
-          else range="-1 $AFTER"; fi
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$range" .
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "$zero" ] && git cat-file -e "$BEFORE" 2>/dev/null; then range="$BEFORE..$AFTER"
+          elif [ "$(git rev-parse -q --verify "refs/remotes/origin/$DEFAULT" || true)" ] && [ "$(git rev-parse "refs/remotes/origin/$DEFAULT")" != "$AFTER" ]; then range="refs/remotes/origin/$DEFAULT..$AFTER"
+          else range="$AFTER"; fi
+          # -m: also scan the diffs of merge commits, where a key added while resolving a conflict would otherwise be missed
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="-m $range" .
