@@ -4,13 +4,15 @@ from unittest.mock import patch, MagicMock
 
 from nepenthes_pi_plug_on import lambda_handler, _turn_plug_on
 
+CONTEXT = MagicMock(get_remaining_time_in_millis=MagicMock(return_value=60_000))
+
 
 class TestLambdaHandler:
     @patch("nepenthes_pi_plug_on.call_with_retry")
     def test_returns_response_from_call_with_retry(self, mock_retry):
         mock_retry.return_value = {"items": ["ok"]}
 
-        result = lambda_handler({}, None)
+        result = lambda_handler({}, CONTEXT)
 
         assert result == {"items": ["ok"]}
 
@@ -18,7 +20,7 @@ class TestLambdaHandler:
     def test_passes_switchbot_keys_from_ssm(self, mock_retry):
         mock_retry.return_value = {"items": []}
 
-        lambda_handler({}, None)
+        lambda_handler({}, CONTEXT)
 
         assert mock_retry.call_args.args[:2] == ("value of /test/switchbot/token", "value of /test/switchbot/secret")
 
@@ -26,7 +28,7 @@ class TestLambdaHandler:
     def test_passes_pi_device_name(self, mock_retry):
         mock_retry.return_value = {"items": []}
 
-        lambda_handler({}, None)
+        lambda_handler({}, CONTEXT)
 
         assert mock_retry.call_args.args[2] == "N. Pi"
 
@@ -34,18 +36,25 @@ class TestLambdaHandler:
     def test_passes_turn_plug_on_operation(self, mock_retry):
         mock_retry.return_value = {"items": []}
 
-        lambda_handler({}, None)
+        lambda_handler({}, CONTEXT)
 
         # The 4th argument is the operation function
         operation = mock_retry.call_args.args[3]
         assert callable(operation)
+
+    @patch("nepenthes_pi_plug_on.time.monotonic", return_value=1000.0)
+    @patch("nepenthes_pi_plug_on.call_with_retry")
+    def test_stops_retrying_before_lambda_cuts_it_off(self, mock_retry, _):
+        mock_retry.return_value = {}
+        lambda_handler({}, CONTEXT)
+        assert mock_retry.call_args.kwargs["deadline"] == 1000.0 + 60 - 2
 
     @patch("nepenthes_pi_plug_on.call_with_retry")
     def test_raises_when_retry_fails(self, mock_retry):
         mock_retry.side_effect = RuntimeError("All retries failed")
 
         with pytest.raises(RuntimeError, match="All retries failed"):
-            lambda_handler({}, None)
+            lambda_handler({}, CONTEXT)
 
 
 class TestTurnPlugOn:

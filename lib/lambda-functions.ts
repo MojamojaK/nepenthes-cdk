@@ -137,7 +137,8 @@ export class LambdaFunctions {
             architecture: lambda.Architecture.ARM_64,
             handler: 'nepenthes_pi_plug_on.lambda_handler',
             code: lambdaCode,
-            timeout: Duration.seconds(10),
+            // Room for a retry when SwitchBot is slow: one attempt can take up to about 26 seconds
+            timeout: Duration.seconds(60),
             environment: {
                 "SB_TOKEN_PARAM": CONSTANTS.PARAM_SB_TOKEN,
                 "SB_SECRET_KEY_PARAM": CONSTANTS.PARAM_SB_SECRET_KEY,
@@ -158,8 +159,9 @@ export class LambdaFunctions {
             architecture: lambda.Architecture.ARM_64,
             handler: 'nepenthes_safe_off.lambda_handler',
             code: lambdaCode,
-            // Up to 4 plugs, each with retries and a 10-second limit per request
-            timeout: Duration.seconds(90),
+            // 4 plugs at up to about 26 seconds an attempt, and some retries. It stops trying in time to send its
+            // email; a plug it had no time for is listed as not tried.
+            timeout: Duration.seconds(180),
             environment: {
                 "SB_TOKEN_PARAM": CONSTANTS.PARAM_SB_TOKEN,
                 "SB_SECRET_KEY_PARAM": CONSTANTS.PARAM_SB_SECRET_KEY,

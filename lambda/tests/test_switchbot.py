@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import pytest
 from unittest.mock import patch, MagicMock
-from switchbot import build_headers, get_device_id, invalidate_device_id, call_with_retry, _device_id_cache, GET_DEVICES_ENDPOINT, DEVICE_STATUS_ENDPOINT_FORMAT, DEVICE_SEND_CMD_ENDPOINT_FORMAT
+from switchbot import OutOfTime, ATTEMPT_SECONDS, build_headers, get_device_id, invalidate_device_id, call_with_retry, _device_id_cache, GET_DEVICES_ENDPOINT, DEVICE_STATUS_ENDPOINT_FORMAT, DEVICE_SEND_CMD_ENDPOINT_FORMAT
 
 
 class TestBuildHeaders:
@@ -222,3 +222,25 @@ class TestEndpoints:
     def test_device_send_cmd_endpoint_format(self):
         result = DEVICE_SEND_CMD_ENDPOINT_FORMAT.format("ABC123")
         assert result == "https://api.switch-bot.com/v1.1/devices/ABC123/commands"
+
+
+class TestDeadline:
+    @patch("switchbot.time.sleep")
+    @patch("switchbot.time.monotonic", return_value=100.0)
+    def test_nothing_is_tried_without_time_for_one_attempt(self, _, __):
+        operation = MagicMock()
+        with pytest.raises(OutOfTime):
+            call_with_retry("tok", "sec", "N. Pi", operation, deadline=100.0 + ATTEMPT_SECONDS - 1)
+        operation.assert_not_called()
+
+    @patch("switchbot.get_device_id", return_value="id")
+    @patch("switchbot.time.sleep")
+    @patch("switchbot.time.monotonic", return_value=100.0)
+    def test_no_retry_without_time_for_it(self, _, __, ___):
+        operation = MagicMock(side_effect=RuntimeError("slow"))
+        with pytest.raises(RuntimeError, match="slow"):
+            call_with_retry("tok", "sec", "N. Pi", operation, deadline=100.0 + ATTEMPT_SECONDS + 0.1)
+        assert operation.call_count == 1
+
+    def test_one_attempt_fits_the_timeouts(self):
+        assert ATTEMPT_SECONDS == 2 * (3.05 + 10)

@@ -13,11 +13,30 @@ COMPARISON_SYMBOLS = {
 
 
 def _extract_recent_values(reason):
-    """Extract recent datapoint values from the CloudWatch alarm reason string."""
-    match = re.search(r'\[([0-9.,\s]+)\]', reason)
+    """Extract recent datapoint values from the CloudWatch alarm reason string.
+
+    Real reasons put each value's time after it: "[0.0 (22/12/26 10:00:00), 1.0 (22/12/26 09:45:00)]".
+    """
+    match = re.search(r'\[([-0-9.,\sE]+(?:\([^)]*\)[-0-9.,\sE]*)*)\]', reason)
     if not match:
         return None
-    return match.group(1).strip()
+    return re.sub(r'\s*\([^)]*\)', '', match.group(1)).strip()
+
+
+def _metric_math(trigger):
+    """Name, statistic and period of a metric-math alarm, whose Trigger has Metrics[] instead of MetricName."""
+    metrics = trigger.get("Metrics") or []
+    shown = next((m for m in metrics if m.get("ReturnData")), {})
+    stats = [m["MetricStat"] for m in metrics if "MetricStat" in m]
+    name = shown.get("Label") or shown.get("Expression")
+    if not name and stats:
+        name = stats[0].get("Metric", {}).get("MetricName")
+    return {
+        "name": name or "Unknown",
+        "dimensions": stats[0].get("Metric", {}).get("Dimensions", []) if stats else [],
+        "statistic": stats[0].get("Stat", "") if stats else "",
+        "period": shown.get("Period") or (stats[0].get("Period", 0) if stats else 0),
+    }
 
 
 def _format_period(seconds):
@@ -49,12 +68,14 @@ def format_alarm(sns_record):
     state_change_time = alarm.get("StateChangeTime", "")
 
     trigger = alarm.get("Trigger", {})
-    metric_name = trigger.get("MetricName", "Unknown")
-    dimensions = trigger.get("Dimensions", [])
+    math = _metric_math(trigger) if "MetricName" not in trigger and trigger.get("Metrics") else {}
+    metric_name = trigger.get("MetricName", math.get("name", "Unknown"))
+    dimensions = trigger.get("Dimensions", math.get("dimensions", []))
     threshold = trigger.get("Threshold")
     comparison = trigger.get("ComparisonOperator", "")
-    statistic = trigger.get("Statistic", "")
-    period = trigger.get("Period", 0)
+    statistic = trigger.get("Statistic", math.get("statistic", ""))
+    period = trigger.get("Period", math.get("period", 0))
+    description = alarm.get("AlarmDescription")
     datapoints_to_alarm = trigger.get("DatapointsToAlarm", "")
     evaluation_periods = trigger.get("EvaluationPeriods", "")
     treat_missing = trigger.get("TreatMissingData", "")
@@ -73,7 +94,8 @@ def format_alarm(sns_record):
 
     recent_values = _extract_recent_values(reason)
 
-    body_lines = [
+    body_lines = [f"{description}", ""] if description else []
+    body_lines += [
         f"State:     {old_state} -> {new_state}",
         f"Time:      {state_change_time}",
         f"",
