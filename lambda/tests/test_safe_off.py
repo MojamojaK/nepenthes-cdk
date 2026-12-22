@@ -51,11 +51,20 @@ def test_switches_every_thermal_plug_off_and_mails_the_result(sns, switchbot):
     assert "pump, fans and fogger" in mail["Message"]
 
 
-def test_never_touches_the_pump_fans_or_fogger(sns, switchbot):
+def test_the_deployed_list_never_has_the_pump_fans_fogger_or_pi():
+    """The list comes from lib/constants.ts at deploy; this reads it there, not the value the tests set above."""
+    import pathlib
+    import re
+    constants = (pathlib.Path(__file__).parents[2] / "lib" / "constants.ts").read_text()
+    deployed = json.loads(re.search(r"SAFE_OFF_PLUGS = (\[.*?\]);", constants).group(1))
+    assert deployed == PLUGS
+    assert not set(deployed) & {"N. Pump", "N. Fan", "N. ExtFan", "N. Fogger", "N. Pi"}
+
+
+def test_switches_only_the_listed_plugs(sns, switchbot):
     retry, _ = switchbot
     lambda_handler(_event(), CONTEXT)
-    touched = {c.args[2] for c in retry.call_args_list}
-    assert not touched & {"N. Pump", "N. Fan", "N. ExtFan", "N. Fogger", "N. Pi"}
+    assert [c.args[2] for c in retry.call_args_list] == os.environ["SAFE_OFF_PLUGS"].split(",")
 
 
 def test_one_failure_doesnt_stop_the_others_and_fails_the_function(sns, switchbot):
