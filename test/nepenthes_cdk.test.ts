@@ -277,16 +277,21 @@ describe('CloudWatch Alarms', () => {
     const alarm = (periods: number) => {
         const found = Object.values(template.findResources('AWS::CloudWatch::Alarm', {
             Properties: {
-                Namespace: 'NHomeZero',
-                MetricName: 'Heartbeat',
                 TreatMissingData: 'breaching',
                 ComparisonOperator: 'LessThanOrEqualToThreshold',
                 Threshold: 0,
-                Period: 900,
-                Statistic: 'Maximum',
                 ActionsEnabled: true,
                 EvaluationPeriods: periods,
                 DatapointsToAlarm: periods,
+                // A missing heartbeat counts as 0 at once (FILL), not after CloudWatch's own wait
+                Metrics: [
+                    Match.objectLike({ Expression: 'FILL(heartbeat, 0)', ReturnData: true }),
+                    Match.objectLike({
+                        Id: 'heartbeat',
+                        ReturnData: false,
+                        MetricStat: { Metric: { Namespace: 'NHomeZero', MetricName: 'Heartbeat' }, Period: 900, Stat: 'Maximum' },
+                    }),
+                ],
             },
         }));
         expect(found.length).toBe(1);
