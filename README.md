@@ -1,17 +1,22 @@
 # Nepenthes CDK
 
-AWS CDK infrastructure with one job: noticing when the Raspberry Pi that runs the Nepenthes (tropical pitcher plant) terrarium goes silent. It turns the Pi's plug on, and pages the owner if that doesn't help.
+AWS CDK infrastructure with one job: noticing when the Raspberry Pi that runs the Nepenthes (tropical pitcher plant) terrarium goes silent. It turns the Pi's plug on, pages the owner if that doesn't help, and switches the heating and cooling off when the Pi can no longer switch them itself.
 
 Readings, charts, settings and every other alert are in `nepenthes-server`, on the owner's Mac. This part stays in AWS because it has to work when the house's own machines don't.
 
 ## Architecture
 
-1. The Pi ([sb-nepenthes-environment](https://github.com/MojamojaK/sb-nepenthes-environment)) publishes to the MQTT topic `log/nepenthes/nhome` every 2 minutes. `should_heartbeat` is true when every plug and at least one meter answer it.
-2. When it is true, an IoT topic rule writes 1 to the CloudWatch metric `NHomeZero` / `Heartbeat`. Otherwise it writes nothing. No Lambda is involved.
-3. Two alarms look at it in 15-minute periods, where a period without a good heartbeat, or without any, is bad:
-   - **1 bad period:** `nepenthes_pi_plug_on` turns the plug "N. Pi" on through the SwitchBot API. Nobody is told.
-   - **3 bad periods:** `nepenthes_pushover` pages the owner and `nepenthes_alarm_email_formatter` sends an email. Recovery is emailed too.
+1. The Pi ([sb-nepenthes-environment](https://github.com/MojamojaK/sb-nepenthes-environment)) publishes to the MQTT topic `log/nepenthes/nhome` every 2 minutes, with two flags:
+   - `should_heartbeat`: every plug and at least one meter answer it.
+   - `loop_alive`: its control loop has run for 5 minutes and Bluetooth works, so it can switch its plugs. Until the Pi sends this flag, `should_heartbeat` stands in for it.
+2. Two IoT topic rules write 1 to the CloudWatch metrics `NHomeZero` / `Heartbeat` and `NHomeZero` / `LoopAlive` when the flag is true, and nothing otherwise. No Lambda is involved.
+3. Three alarms look at them in 15-minute periods, where a period without the signal is bad:
+   - **No LoopAlive for 1 period:** `nepenthes_pi_plug_on` turns the plug "N. Pi" on through the SwitchBot API. Nobody is told.
+   - **No LoopAlive for 3 periods:** `nepenthes_safe_off` switches N. Peltier Upper, N. Peltier Lower, N. UV and N. Heater off, and emails which went off. The pump, fans and fogger are left alone.
+   - **No heartbeat for 3 periods:** `nepenthes_pushover` pages the owner and `nepenthes_alarm_email_formatter` sends an email. Both say whether the Pi's loop is gone too. Recovery is emailed.
 4. Pushover makes no sound from 23:00 to 10:00 Japan time. At 10:00 it rings if the page alarm started in that time and is still on.
+5. Security notices from the Pi (logins, sudo, new code) go by email and Pushover through `NSecurityAlertRule`, and are kept for a year in the `NSecurityLog` log group.
+6. Each function that fails sends an email through its own error alarm.
 
 Shared Lambda modules: `alarm_formatter` (readable titles and bodies from alarm JSON) and `switchbot` (API client that finds device IDs by name).
 
@@ -131,14 +136,18 @@ CI needs no secrets besides the deploy role: the values stay in Parameter Store.
 ├── bin/
 │   └── nepenthes_cdk.ts          # CDK app entry point
 ├── lib/
-│   ├── nepenthes_cdk-stack.ts    # Main stack (IoT rule, SNS)
+│   ├── nepenthes_cdk-stack.ts    # Main stack (IoT rules, SNS, error alarms)
 │   ├── lambda-functions.ts       # Lambda function definitions
-│   ├── nepenthes-alarms.ts       # CloudWatch alarm definitions
+│   ├── nepenthes-alarms.ts       # The alarms on the Pi's heartbeat and loop
 │   └── constants.ts              # Environment variables and metric names
 ├── lambda/                       # Python Lambda function source code
 │   ├── nepenthes_pushover.py
 │   ├── nepenthes_alarm_email_formatter.py
 │   ├── nepenthes_pi_plug_on.py
+│   ├── nepenthes_safe_off.py      # Heating and cooling off when the Pi can't switch them
+│   ├── loop_state.py              # Whether the Pi's loop is gone too, for the page
+│   ├── quiet_hours.py
+│   ├── secrets_store.py           # SSM parameters, cached for 10 minutes
 │   ├── alarm_formatter.py         # Shared alarm formatting logic
 │   ├── switchbot.py               # SwitchBot API client with dynamic device discovery
 │   ├── tests/                     # Python unit tests (pytest)
