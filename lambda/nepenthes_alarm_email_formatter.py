@@ -6,6 +6,7 @@ import boto3
 from alarm_formatter import format_alarm
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 FORMATTED_TOPIC_ARN = os.environ["FORMATTED_TOPIC_ARN"]
 sns_client = boto3.client("sns")

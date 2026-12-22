@@ -35,6 +35,10 @@ def lambda_handler(event, _):
 
     record = event.get("Records", [{}])[0]
     notices = _security_notices(record)
+    if notices == []:
+        # A notice message with nothing in it: not an alarm either
+        logger.info("Empty security notice, nothing to send")
+        return {"statusCode": 200, "body": "empty security notice"}
     if notices:
         lines = [f"{n.get('kind')}: {n.get('detail')}\n{n.get('at')}" for n in notices]
         return _send(f"Pi security: {len(notices)} notice(s)", "\n\n".join(lines)[:MAX_MESSAGE], SILENT if is_quiet(now_jst()) else NORMAL)
@@ -50,11 +54,14 @@ def lambda_handler(event, _):
 
 
 def _security_notices(record):
-    """The Pi's own notices, which an IoT rule puts on NSecurityTopic; empty for an alarm."""
+    """The Pi's own notices, which an IoT rule puts on NSecurityTopic: a list, or None for an alarm."""
     try:
-        return json.loads(record["Sns"]["Message"]).get("security_alert") or []
-    except (KeyError, ValueError, AttributeError):
-        return []
+        message = json.loads(record["Sns"]["Message"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    if not isinstance(message, dict) or "security_alert" not in message:
+        return None
+    return message["security_alert"] or []
 
 
 def _ring_for_alarms_still_on():

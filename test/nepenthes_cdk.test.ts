@@ -206,6 +206,13 @@ describe('Security notices from the Pi', () => {
     });
 });
 
+describe('SwitchBot functions', () => {
+    // One attempt (device list + command) can take up to about 26 s; each needs room for a retry
+    test.each([['nepenthes_pi_plug_on.lambda_handler', 60], ['nepenthes_safe_off.lambda_handler', 180]])('%s has %d s', (handler, timeout) => {
+        template.hasResourceProperties('AWS::Lambda::Function', { Handler: handler, Timeout: timeout });
+    });
+});
+
 describe('Quiet time', () => {
     test('pushover knows the hours and may look up alarms', () => {
         template.hasResourceProperties('AWS::Lambda::Function', {

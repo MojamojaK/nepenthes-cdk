@@ -11,6 +11,7 @@ os.environ.setdefault("SAFE_OFF_ALARM_NAME", "NepenthesCDKStack-NHomeHeartbeatMi
 import nepenthes_safe_off
 from nepenthes_safe_off import lambda_handler
 
+CONTEXT = MagicMock(get_remaining_time_in_millis=MagicMock(return_value=180_000))
 PLUGS = ["N. Peltier Upper", "N. Peltier Lower", "N. UV", "N. Heater"]
 
 
@@ -28,14 +29,14 @@ def sns():
 def switchbot():
     """SwitchBot as seen by call_with_retry: each plug gets the ID "id-<name>"; posts answer OK."""
     with patch("nepenthes_safe_off.call_with_retry") as retry, patch("nepenthes_safe_off.requests.post") as post:
-        retry.side_effect = lambda token, secret, name, operation: operation(f"id-{name}")
+        retry.side_effect = lambda token, secret, name, operation, **_: operation(f"id-{name}")
         post.return_value.json.return_value = {"statusCode": 100}
         yield retry, post
 
 
 def test_switches_every_thermal_plug_off_and_mails_the_result(sns, switchbot):
     retry, post = switchbot
-    result = lambda_handler(_event(), None)
+    result = lambda_handler(_event(), CONTEXT)
 
     assert result == {"switched_off": PLUGS, "failed": {}}
     assert [c.args[2] for c in retry.call_args_list] == PLUGS
@@ -45,14 +46,14 @@ def test_switches_every_thermal_plug_off_and_mails_the_result(sns, switchbot):
     assert post.call_args.args[0].endswith("/devices/id-N. Heater/commands")
     mail = sns.publish.call_args.kwargs
     assert mail["TopicArn"] == os.environ["FORMATTED_TOPIC_ARN"]
-    assert mail["Subject"] == "Pi gone: 4 of 4 heating/cooling plugs switched off"
+    assert mail["Subject"] == "No heartbeat: 4 of 4 heating/cooling plugs switched off"
     assert "Off:    N. Peltier Upper" in mail["Message"]
     assert "pump, fans and fogger" in mail["Message"]
 
 
 def test_never_touches_the_pump_fans_or_fogger(sns, switchbot):
     retry, _ = switchbot
-    lambda_handler(_event(), None)
+    lambda_handler(_event(), CONTEXT)
     touched = {c.args[2] for c in retry.call_args_list}
     assert not touched & {"N. Pump", "N. Fan", "N. ExtFan", "N. Fogger", "N. Pi"}
 
@@ -63,25 +64,25 @@ def test_one_failure_doesnt_stop_the_others_and_fails_the_function(sns, switchbo
         return MagicMock(json=MagicMock(return_value={"statusCode": 161 if "Peltier Lower" in url else 100}))
     post.side_effect = answer
 
-    with pytest.raises(RuntimeError, match="Could not switch off: N. Peltier Lower"):
-        lambda_handler(_event(), None)
+    with pytest.raises(RuntimeError, match="Not switched off for sure: N. Peltier Lower"):
+        lambda_handler(_event(), CONTEXT)
 
     assert len(post.call_args_list) == 4
     mail = sns.publish.call_args.kwargs
-    assert mail["Subject"] == "Pi gone: 3 of 4 heating/cooling plugs switched off"
+    assert mail["Subject"] == "No heartbeat: 3 of 4 heating/cooling plugs switched off"
     assert "FAILED: N. Peltier Lower (SwitchBot refused turnOff: status 161)" in mail["Message"]
 
 
 def test_a_plug_that_cant_be_found_counts_as_failed(sns, switchbot):
     retry, _ = switchbot
-    def find(token, secret, name, operation):
+    def find(token, secret, name, operation, **_):
         if name == "N. UV":
             raise RuntimeError("Unable to fetch Device ID of N. UV")
         return operation(f"id-{name}")
     retry.side_effect = find
 
     with pytest.raises(RuntimeError, match="N. UV"):
-        lambda_handler(_event(), None)
+        lambda_handler(_event(), CONTEXT)
     assert "FAILED: N. UV (Unable to fetch Device ID of N. UV)" in sns.publish.call_args.kwargs["Message"]
 
 
@@ -89,6 +90,62 @@ def test_a_plug_that_cant_be_found_counts_as_failed(sns, switchbot):
                                    _event(name="Test Alarm"), _event(name="NepenthesCDKStack-NPushoverErrorAlarm-Y")])
 def test_does_nothing_unless_the_alarm_went_off(sns, switchbot, event):
     retry, _ = switchbot
-    assert lambda_handler(event, None) == {"switched_off": [], "failed": {}}
+    assert lambda_handler(event, CONTEXT) == {"switched_off": [], "failed": {}}
     retry.assert_not_called()
     sns.publish.assert_not_called()
+
+
+def test_the_email_says_the_pi_may_still_be_running(sns, switchbot):
+    lambda_handler(_event(), CONTEXT)
+    message = sns.publish.call_args.kwargs["Message"]
+    assert "or it runs but doesn't see a plug or any meter" in message
+    assert "A running Pi switches these plugs back" in message
+
+
+def test_without_keys_every_plug_is_listed_as_not_tried(sns, switchbot):
+    with patch("nepenthes_safe_off._keys", side_effect=RuntimeError("SSM unreachable")):
+        with pytest.raises(RuntimeError, match="Not switched off for sure"):
+            lambda_handler(_event(), CONTEXT)
+    message = sns.publish.call_args.kwargs["Message"]
+    assert all(f"FAILED: {plug} (not tried: SSM unreachable)" in message for plug in PLUGS)
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def time(self):  # for the request signature
+        return 1_766_000_000 + self.now
+
+
+@pytest.mark.parametrize("seconds, not_tried", [(180, 0), (60, 3)])
+def test_a_hanging_switchbot_still_gets_its_email_in_time(sns, seconds, not_tried):
+    """Real retries against a SwitchBot that never answers: every request takes its full timeout.
+
+    With the function's 180 s, every plug gets at least one try; with less time, the rest are listed as not tried.
+    """
+    import requests
+    import switchbot
+    clock = FakeClock()
+
+    def hang(*_, **kwargs):
+        clock.now += sum(kwargs["timeout"])
+        raise requests.exceptions.ReadTimeout("no answer")
+
+    switchbot._device_id_cache.update({plug: f"id-{plug}" for plug in PLUGS})
+    with patch("switchbot.time", clock), patch("nepenthes_safe_off.time", clock), \
+            patch("switchbot.requests.get", side_effect=hang), patch("nepenthes_safe_off.requests.post", side_effect=hang):
+        with pytest.raises(RuntimeError, match="Not switched off for sure"):
+            lambda_handler(_event(), MagicMock(get_remaining_time_in_millis=MagicMock(return_value=seconds * 1000)))
+
+    assert clock.now <= seconds - nepenthes_safe_off.EMAIL_SECONDS  # done before Lambda's limit, with room for the email
+    message = sns.publish.call_args.kwargs["Message"]
+    assert message.count("not tried: out of time") == not_tried
+    assert message.count("no answer in time: it may be off already, check the app") == 4 - not_tried
+    switchbot._device_id_cache.clear()

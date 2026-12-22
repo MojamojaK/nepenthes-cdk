@@ -41,6 +41,11 @@ GET_DEVICES_ENDPOINT = "https://api.switch-bot.com/v1.1/devices"
 DEVICE_STATUS_ENDPOINT_FORMAT = "https://api.switch-bot.com/v1.1/devices/{}/status"
 DEVICE_SEND_CMD_ENDPOINT_FORMAT = "https://api.switch-bot.com/v1.1/devices/{}/commands"
 
+# Seconds to connect, and to wait for the answer. Kept short so that retries fit in the functions' time.
+TIMEOUT = (3.05, 10)
+# The longest one attempt can take: the device list plus one command, each connect + read
+ATTEMPT_SECONDS = 2 * sum(TIMEOUT)
+
 _device_id_cache = {}
 
 def invalidate_device_id(name):
@@ -50,7 +55,7 @@ def get_device_id(token, secret_key, name, type="Plug Mini (JP)"):
     if name in _device_id_cache:
         return _device_id_cache[name]
 
-    response = requests.get(GET_DEVICES_ENDPOINT, headers=build_headers(token, secret_key), timeout=10).json()
+    response = requests.get(GET_DEVICES_ENDPOINT, headers=build_headers(token, secret_key), timeout=TIMEOUT).json()
     if response.get("statusCode", 0) != 100:
         raise RuntimeError("Unable to fetch Device IDs. Response: {}".format(response))
     for d in response.get("body", {}).get("deviceList", []):
@@ -64,16 +69,25 @@ def get_device_id(token, secret_key, name, type="Plug Mini (JP)"):
     return _device_id_cache[name]
 
 
-def call_with_retry(token, secret_key, device_name, operation, max_retries=2, base_delay=0.5):
+class OutOfTime(RuntimeError):
+    """Not tried (again): what is left of the function's time is too short for one more attempt."""
+
+
+def call_with_retry(token, secret_key, device_name, operation, max_retries=2, base_delay=0.5, deadline=None):
     """Call operation(device_id) with exponential backoff and cache invalidation on failure.
 
     First attempt uses the (possibly cached) device ID. On failure, invalidates
     the cache, waits with exponential backoff, and retries with a fresh device ID.
+    With a deadline (time.monotonic()), no attempt starts that could still be running at it.
     """
     last_exception = None
     for attempt in range(1 + max_retries):
+        delay = base_delay * (2 ** (attempt - 1)) if attempt > 0 else 0
+        if deadline is not None and time.monotonic() + delay + ATTEMPT_SECONDS > deadline:
+            if last_exception is None:
+                raise OutOfTime("not tried: out of time")
+            break
         if attempt > 0:
-            delay = base_delay * (2 ** (attempt - 1))
             logger.warning("Retry %d/%d for %s after %.1fs backoff", attempt, max_retries, device_name, delay)
             time.sleep(delay)
             invalidate_device_id(device_name)

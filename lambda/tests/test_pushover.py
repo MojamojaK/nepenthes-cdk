@@ -165,4 +165,12 @@ class TestSecurityNotices:
 
     @pytest.mark.parametrize("message", ["[]", "not json", "{}"])
     def test_anything_else_is_not_a_notice(self, message):
-        assert _security_notices({"Sns": {"Message": message}}) == []
+        assert _security_notices({"Sns": {"Message": message}}) is None
+
+    @pytest.mark.parametrize("empty", [[], None])
+    def test_an_empty_notice_sends_nothing(self, empty):
+        """It used to fall through to the alarm formatter and ring as "Unknown: Unknown"."""
+        event = {"Records": [{"Sns": {"Message": json.dumps({"security_alert": empty})}}]}
+        with patch("nepenthes_pushover.requests.post") as post:
+            assert lambda_handler(event, None) == {"statusCode": 200, "body": "empty security notice"}
+        post.assert_not_called()
