@@ -95,7 +95,7 @@ class TestLambdaHandler:
         assert result["body"] == "skipped OK state"
 
     @pytest.mark.parametrize("now, priority", [
-        (_jst(22, 59), 2), (_jst(23), -1), (_jst(0), -1), (_jst(6, 11), -1), (_jst(9, 59), -1), (_jst(10), 2),
+        (_jst(22, 59), 2), (_jst(23), -1), (_jst(0), -1), (_jst(6, 11), -1), (_jst(10, 59), -1), (_jst(11), 2),
     ])
     @patch("nepenthes_pushover.requests.post")
     def test_silent_in_the_quiet_time(self, mock_post, now, priority, clock):
@@ -116,7 +116,7 @@ def _alarm(name, since, topic="arn:topic:alarm"):
 
 class TestQuietTimeEnded:
     def _run(self, clock, alarms):
-        clock.return_value = _jst(10, 0)
+        clock.return_value = _jst(11, 0)
         with patch("nepenthes_pushover.cloud_watch") as cloud_watch, patch("nepenthes_pushover.requests.post") as post:
             cloud_watch.get_paginator.return_value.paginate.return_value = [{"MetricAlarms": [a]} for a in alarms]
             post.return_value = MagicMock(status_code=200, text='{"status": 1}')
@@ -135,7 +135,7 @@ class TestQuietTimeEnded:
     def test_leaves_out_alarms_that_already_rang_or_never_page(self, clock):
         result, post = self._run(clock, [
             _alarm("Rang last evening", _jst(22, 59, day=19)),
-            _alarm("Rings by itself", _jst(10, 0)),
+            _alarm("Rings by itself", _jst(11, 0)),
             _alarm("Another topic", _jst(6), topic="arn:topic:other"),
         ])
         post.assert_not_called()
