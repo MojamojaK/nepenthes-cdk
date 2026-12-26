@@ -231,16 +231,16 @@ describe('Quiet time', () => {
         template.hasResourceProperties('AWS::Lambda::Function', {
             Handler: 'nepenthes_pushover.lambda_handler',
             Timeout: 20,
-            Environment: { Variables: { QUIET_START_HOUR: '23', QUIET_END_HOUR: '10', ALARM_TOPIC_ARN: Match.anyValue() } },
+            Environment: { Variables: { QUIET_START_HOUR: '23', QUIET_END_HOUR: '11', ALARM_TOPIC_ARN: Match.anyValue() } },
         });
         template.hasResourceProperties('AWS::IAM::Policy', {
             PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({ Action: 'cloudwatch:DescribeAlarms' })]) },
         });
     });
 
-    test('checks for alarms still on at 10:00 in Japan (01:00 UTC)', () => {
+    test('checks for alarms still on at 11:00 in Japan (02:00 UTC)', () => {
         template.hasResourceProperties('AWS::Events::Rule', {
-            ScheduleExpression: 'cron(0 1 * * ? *)',
+            ScheduleExpression: 'cron(0 2 * * ? *)',
             Targets: [Match.objectLike({ Input: '{"quiet_time_ended":true}' })],
         });
     });

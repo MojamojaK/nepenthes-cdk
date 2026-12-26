@@ -8,6 +8,6 @@ def test_now_is_in_japan_time():
 
 
 def test_window_is_the_one_that_ended_last():
-    night = (datetime.datetime(2026, 12, 31, 23, tzinfo=JST), datetime.datetime(2027, 1, 1, 10, tzinfo=JST))
-    assert last_quiet_window(datetime.datetime(2027, 1, 1, 10, 0, 30, tzinfo=JST)) == night
-    assert last_quiet_window(datetime.datetime(2027, 1, 2, 9, 59, tzinfo=JST)) == night
+    night = (datetime.datetime(2026, 12, 31, 23, tzinfo=JST), datetime.datetime(2027, 1, 1, 11, tzinfo=JST))
+    assert last_quiet_window(datetime.datetime(2027, 1, 1, 11, 0, 30, tzinfo=JST)) == night
+    assert last_quiet_window(datetime.datetime(2027, 1, 2, 10, 59, tzinfo=JST)) == night

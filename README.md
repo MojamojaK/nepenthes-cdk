@@ -14,7 +14,7 @@ Readings, charts, settings and every other alert are in `nepenthes-server`, on t
    - **No LoopAlive for 1 period:** `nepenthes_pi_plug_on` turns the plug "N. Pi" on through the SwitchBot API. Nobody is told.
    - **No LoopAlive for 3 periods:** `nepenthes_safe_off` switches N. Peltier Upper, N. Peltier Lower, N. UV and N. Heater off, and emails which went off. The pump, fans and fogger are left alone.
    - **No heartbeat for 3 periods:** `nepenthes_pushover` pages the owner and `nepenthes_alarm_email_formatter` sends an email. Both say whether the Pi's loop is gone too. Recovery is emailed.
-4. Pushover makes no sound from 23:00 to 10:00 Japan time. At 10:00 it rings if the page alarm started in that time and is still on.
+4. Pushover makes no sound from 23:00 to 11:00 Japan time. At 11:00 it rings if the page alarm started in that time and is still on.
 5. Security notices from the Pi (logins, sudo, new code) go by email and Pushover through `NSecurityAlertRule`, and are kept for a year in the `NSecurityLog` log group.
 6. Each function that fails sends an email through its own error alarm.
 
