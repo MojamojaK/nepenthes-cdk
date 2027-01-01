@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from alarm_formatter import format_alarm, _format_period, _extract_recent_values, COMPARISON_SYMBOLS
 
 
@@ -85,10 +87,22 @@ class TestFormatAlarm:
         result = format_alarm({})
         assert result["title"] == "Unknown: Unknown"
 
-    def test_no_dimensions(self):
+    def test_no_dimensions_no_device_line(self):
         alarm = {"Trigger": {"Dimensions": []}}
         result = format_alarm(self._make_sns_record(alarm))
-        assert "None" in result["body"]
+        assert "Device:" not in result["body"]
+
+    @pytest.mark.parametrize("when, shown", [
+        ("2026-12-23T01:46:00.000+0000", "2026-12-23 10:46 JST"),
+        ("2024-01-15T12:00:00Z", "2024-01-15 21:00 JST"),
+        ("2026-12-23T15:10:00.000+0000", "2026-12-24 00:10 JST"),
+        ("2026-12-23T01:46:00", "2026-12-23T01:46:00"),  # no zone: shown as it came
+        ("not a time", "not a time"),
+        (None, "None"),
+    ])
+    def test_time_in_japan(self, when, shown):
+        result = format_alarm(self._make_sns_record({"StateChangeTime": when}))
+        assert f"Time:      {shown}" in result["body"]
 
     def test_recent_values_included_when_present(self):
         alarm = {

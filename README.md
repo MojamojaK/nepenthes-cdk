@@ -91,9 +91,18 @@ Both CDK and Python tests enforce 100% code coverage thresholds.
 # CDK (TypeScript) tests with coverage
 npm run test
 
-# Lambda (Python) tests with coverage
+# Lambda (Python) tests with coverage, the integration tests included
 cd lambda && uv run pytest tests/ -v
+
+# Only the integration tests (about a minute)
+cd lambda && uv run pytest tests/integration --no-cov
 ```
+
+The integration tests (`lambda/tests/integration`) run each function as AWS runs it: a process of its own, with the
+environment, timeout and retries the stack's template gives it, chained the way the template wires the topics and
+alarms. AWS is a local moto server, and SwitchBot and Pushover are local stand-ins. Every connection that leaves the
+machine is refused, and a test proves that. What you would have received (emails, Pushover messages, SwitchBot
+commands) is written to `lambda/tests/integration/last-run/`, which git ignores.
 
 ## Deploy
 
@@ -150,7 +159,7 @@ CI needs no secrets besides the deploy role: the values stay in Parameter Store.
 │   ├── secrets_store.py           # SSM parameters, cached for 10 minutes
 │   ├── alarm_formatter.py         # Shared alarm formatting logic
 │   ├── switchbot.py               # SwitchBot API client with dynamic device discovery
-│   ├── tests/                     # Python unit tests (pytest)
+│   ├── tests/                     # Python unit tests (pytest); tests/integration: the functions chained, against stand-ins
 │   └── pyproject.toml             # Python dev dependencies and coverage config (uv)
 ├── test/                         # CDK Jest tests
 ├── .github/workflows/deploy.yml  # CI/CD pipeline

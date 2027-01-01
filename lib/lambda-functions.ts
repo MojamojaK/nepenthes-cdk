@@ -12,15 +12,17 @@ import * as CONSTANTS from './constants';
 // source would run its code during the deploy.
 const PIP_INSTALL = 'install --require-hashes --only-binary :all:';
 
-function copyDirRecursive(src: string, dest: string): void {
+// What goes into the functions' package besides the installed requirements: their Python files, nothing else.
+// Everything else in lambda/ (tests, .venv, caches, coverage data, the lock file) stays out, so a deploy from a
+// working copy ships the same package as one from a fresh checkout, and stays under Lambda's 250 MB limit.
+export const LAMBDA_EXCLUDE = ['*', '!*.py', '!requirements.txt'];
+
+export function copyLambdaSources(src: string, dest: string): void {
     mkdirSync(dest, { recursive: true });
     for (const entry of readdirSync(src)) {
         const srcPath = path.join(src, entry);
-        const destPath = path.join(dest, entry);
-        if (statSync(srcPath).isDirectory()) {
-            copyDirRecursive(srcPath, destPath);
-        } else {
-            copyFileSync(srcPath, destPath);
+        if (entry.endsWith('.py') && statSync(srcPath).isFile()) {
+            copyFileSync(srcPath, path.join(dest, entry));
         }
     }
 }
@@ -71,18 +73,19 @@ export class LambdaFunctions {
                         return false;
                     }
                 }
-                copyDirRecursive(lambdaDir, outputDir);
+                copyLambdaSources(lambdaDir, outputDir);
                 return true;
             },
         };
 
         const lambdaCode = lambda.Code.fromAsset(lambdaDir, {
+            exclude: LAMBDA_EXCLUDE,
             bundling: {
                 image: lambda.Runtime.PYTHON_3_15.bundlingImage,
                 platform: 'linux/arm64',
                 command: [
                     'bash', '-c',
-                    `pip ${PIP_INSTALL} -r requirements.txt -t /asset-output && cp -au . /asset-output`,
+                    `pip ${PIP_INSTALL} -r requirements.txt -t /asset-output && cp -a ./*.py /asset-output`,
                 ],
                 outputType: BundlingOutput.NOT_ARCHIVED,
                 local: localBundling,

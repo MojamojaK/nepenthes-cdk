@@ -36,13 +36,15 @@ npm run build
 # Run CDK tests (Jest, 100% coverage threshold)
 npm run test
 
-# Run Python Lambda tests (pytest, 100% coverage threshold)
+# Run Python Lambda tests (pytest, 100% coverage threshold), the integration tests included
 cd lambda && uv sync && uv run pytest tests/ -v
 
 # CDK operations
 npx cdk diff
 npx cdk deploy --all --require-approval never
 ```
+
+The integration tests (`lambda/tests/integration`) build a made-up account from the stack's template (`test/print-template.ts`, no bundling), run each function in its own process as Lambda would (`lambda_runner.py`), and pass messages on through the topics and alarms as the template wires them. AWS is moto, SwitchBot and Pushover are local stand-ins (`stand_ins.py`; their replies follow the APIs' documented shapes, not recordings), and the runner refuses every connection off the machine. Each run writes what the owner would receive to `tests/integration/last-run/` (git-ignored): read it after a change to the emails or pages.
 
 Secrets are in SSM Parameter Store (`/nepenthes/...`, us-west-2), created by hand; their names are in `lib/constants.ts`. Never put a secret or the alarm email in this public repo, a Lambda environment variable or the template: the Lambdas get the parameter names and read the values at run time (`lambda/secrets_store.py`, 10-minute cache), and the email is resolved by CloudFormation at deploy. The `.env` this repo once committed (dotenvx-encrypted, 2026-02 to 2026-12) is gone, but its history stays public, so no key that was ever in it may be reused.
 

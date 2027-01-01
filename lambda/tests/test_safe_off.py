@@ -3,6 +3,7 @@ import os
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests as requests_lib
 
 os.environ.setdefault("SAFE_OFF_PLUGS", "N. Peltier Upper,N. Peltier Lower,N. UV,N. Heater")
 os.environ.setdefault("FORMATTED_TOPIC_ARN", "arn:topic:formatted")
@@ -51,6 +52,16 @@ def test_switches_every_thermal_plug_off_and_mails_the_result(sns, switchbot):
     assert "pump, fans and fogger" in mail["Message"]
 
 
+@pytest.mark.parametrize("message", ["a test message, not an alarm", "[1, 2]", ""])
+def test_a_message_that_is_no_alarm_is_left_alone_without_failing(sns, switchbot, message):
+    retry, _ = switchbot
+    result = lambda_handler({"Records": [{"Sns": {"Message": message}}]}, CONTEXT)
+
+    assert result == {"switched_off": [], "failed": {}}
+    retry.assert_not_called()
+    sns.publish.assert_not_called()
+
+
 def test_the_deployed_list_never_has_the_pump_fans_fogger_or_pi():
     """The list comes from lib/constants.ts at deploy; this reads it there, not the value the tests set above."""
     import pathlib
@@ -80,6 +91,8 @@ def test_one_failure_doesnt_stop_the_others_and_fails_the_function(sns, switchbo
     mail = sns.publish.call_args.kwargs
     assert mail["Subject"] == "Pi not in control: 3 of 4 heating/cooling plugs switched off"
     assert "FAILED: N. Peltier Lower (SwitchBot refused turnOff: status 161)" in mail["Message"]
+    assert "AWS has switched off what it could. Those marked FAILED may still be on" in mail["Message"]
+    assert "AWS has switched the heating and cooling off." not in mail["Message"]
 
 
 def test_a_plug_that_cant_be_found_counts_as_failed(sns, switchbot):
@@ -111,6 +124,19 @@ def test_the_email_says_why_and_what_happens_next(sns, switchbot):
     message = sns.publish.call_args.kwargs["Message"]
     assert "no sign that it can switch its plugs: it is down, stuck, or its Bluetooth isn't working" in message
     assert "When the Pi runs again, it switches these plugs back" in message
+    assert "AWS has switched the heating and cooling off." in message
+
+
+@pytest.mark.parametrize("error", [requests_lib.exceptions.ConnectionError("HTTPConnectionPool(host=...): Max retries exceeded"),
+                                   requests_lib.exceptions.ConnectTimeout("connect timed out")])
+def test_switchbot_unreachable_reads_plainly(sns, switchbot, error):
+    retry, _ = switchbot
+    retry.side_effect = error
+    with pytest.raises(RuntimeError, match="Not switched off for sure"):
+        lambda_handler(_event(), CONTEXT)
+    message = sns.publish.call_args.kwargs["Message"]
+    assert all(f"FAILED: {plug} (SwitchBot couldn't be reached: not switched)" in message for plug in PLUGS)
+    assert "HTTPConnectionPool" not in message
 
 
 def test_without_keys_every_plug_is_listed_as_not_tried(sns, switchbot):
@@ -119,6 +145,8 @@ def test_without_keys_every_plug_is_listed_as_not_tried(sns, switchbot):
             lambda_handler(_event(), CONTEXT)
     message = sns.publish.call_args.kwargs["Message"]
     assert all(f"FAILED: {plug} (not tried: SSM unreachable)" in message for plug in PLUGS)
+    assert "none is off for sure: check them in the SwitchBot app" in message
+    assert "AWS has switched" not in message
 
 
 class FakeClock:

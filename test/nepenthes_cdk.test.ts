@@ -132,6 +132,25 @@ describe('Lambda bundling without Docker', () => {
         expect(readdirSync(outputDir)).toContain('nepenthes_pi_plug_on.py');
     });
 
+    test('packs only the functions\' Python files: no tests, .venv, caches or lock file', () => {
+        jest.spyOn(childProcess, 'execSync').mockImplementation(() => Buffer.from(''));
+        expect(tryBundle(outputDir)).toBe(true);
+        const packed = readdirSync(outputDir);
+        expect(packed.length).toBeGreaterThan(0);
+        expect(packed.every((name) => name.endsWith('.py'))).toBe(true);
+        expect(packed).not.toContain('tests');
+        const sources = readdirSync(path.join(__dirname, '../lambda')).filter((name) => name.endsWith('.py'));
+        expect(packed.sort()).toEqual(sources.sort());
+    });
+
+    test('Docker and the asset hash see the same files: the Python files and the requirements', () => {
+        const fromAsset = jest.spyOn(cdk.aws_lambda.Code, 'fromAsset');
+        new NepenthesCDKStack(new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } }), 'ExcludeStack');
+        const options = fromAsset.mock.calls[0][1]!;
+        expect(options.exclude).toEqual(['*', '!*.py', '!requirements.txt']);
+        expect(options.bundling!.command!.join(' ')).toContain('cp -a ./*.py /asset-output');
+    });
+
     test('leaves it to Docker when neither works', () => {
         jest.spyOn(childProcess, 'execSync').mockImplementation(() => { throw new Error('command not found'); });
         expect(tryBundle(outputDir)).toBe(false);

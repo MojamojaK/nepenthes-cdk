@@ -49,11 +49,23 @@ def _outcome(error):
     if isinstance(error, requests.exceptions.ReadTimeout):
         # The command was sent and no answer came: SwitchBot may have carried it out
         return "no answer in time: it may be off already, check the app"
+    if isinstance(error, (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout)):
+        # Nothing reached SwitchBot, so the plug is as it was
+        return "SwitchBot couldn't be reached: not switched"
     return str(error)[:200]
 
 
+def _alarm(event):
+    """The alarm in the SNS message, or {} for anything else (a test message sent to the topic by hand)."""
+    try:
+        alarm = json.loads(event.get("Records", [{}])[0].get("Sns", {}).get("Message") or "{}")
+    except ValueError:
+        return {}
+    return alarm if isinstance(alarm, dict) else {}
+
+
 def lambda_handler(event, context):
-    alarm = json.loads(event.get("Records", [{}])[0].get("Sns", {}).get("Message") or "{}")
+    alarm = _alarm(event)
     # Only the one alarm it is for: a test message or another alarm on the same topic must not switch the heating off.
     # And only when it goes off from OK: a new or changed alarm starts without a state, and its first look may find
     # no LoopAlive at all just because the rule that writes it was made a minute ago. Once evaluated, the alarm
@@ -86,9 +98,17 @@ def lambda_handler(event, context):
 
 def _report(plugs, switched_off, failed):
     logger.info("Switched off: %s. Not for sure: %s", switched_off, failed)
+    if not failed:
+        done = "AWS has switched the heating and cooling off."
+    elif switched_off:
+        done = ("AWS has switched off what it could. Those marked FAILED may still be on: check them in the "
+                "SwitchBot app.")
+    else:
+        done = ("AWS tried to switch the heating and cooling off, but none is off for sure: check them in the "
+                "SwitchBot app.")
     lines = [
         "For 45 minutes the Pi has shown no sign that it can switch its plugs: it is down, stuck, or its Bluetooth "
-        "isn't working. AWS has switched the heating and cooling off.",
+        f"isn't working. {done}",
         "",
     ]
     lines += [f"Off:    {plug}" for plug in switched_off]
