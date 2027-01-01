@@ -1,3 +1,4 @@
+import datetime
 import json
 import re
 
@@ -39,6 +40,20 @@ def _metric_math(trigger):
         "statistic": stats[0].get("Stat", "") if stats else "",
         "period": shown.get("Period") or (stats[0].get("Period", 0) if stats else 0),
     }
+
+
+JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
+
+
+def _japan_time(when):
+    """CloudWatch's UTC time ("2026-12-23T01:46:00.000+0000") as the owner reads it: "2026-12-23 10:46 JST"."""
+    try:
+        parsed = datetime.datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return when
+    if parsed.tzinfo is None:
+        return when
+    return f"{parsed.astimezone(JST):%Y-%m-%d %H:%M} JST"
 
 
 def _format_period(seconds):
@@ -87,7 +102,7 @@ def format_alarm(sns_record):
         f"{d.get('value', '?')} ({d.get('name', '?')})"
         for d in dimensions
     ]
-    dims_str = ", ".join(dims_parts) if dims_parts else "None"
+    dims_str = ", ".join(dims_parts)
 
     comp_symbol = COMPARISON_SYMBOLS.get(comparison, comparison)
     period_str = _format_period(period)
@@ -102,10 +117,14 @@ def format_alarm(sns_record):
         body_lines += [loop, ""]
     body_lines += [
         f"State:     {old_state} -> {new_state}",
-        f"Time:      {state_change_time}",
+        f"Time:      {_japan_time(state_change_time)}",
         f"",
         f"Metric:    {metric_name}",
-        f"Device:    {dims_str}",
+    ]
+    if dims_str:
+        # The heartbeat alarms have none: "Device: None" would read as a missing device
+        body_lines.append(f"Device:    {dims_str}")
+    body_lines += [
         f"Condition: {statistic} {comp_symbol} {threshold}",
     ]
     if recent_values:
